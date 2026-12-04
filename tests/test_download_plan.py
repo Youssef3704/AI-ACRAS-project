@@ -66,26 +66,40 @@ def test_download_requires_an_explicit_execution_mode():
     assert "ACRAS_API_KEY is not set" not in result.stderr
 
 
-def test_all_sources_default_to_acras2_only():
+def test_acoustic_requests_need_an_explicit_station():
+    """There is no default station: it is a scope the caller chooses."""
     result = run_cli(
         "--source", "all", "--zone-id", "test-zone", "--dry-run",
+        "--start", "2025-08-08T10:00:00Z", "--end", "2025-08-08T11:00:00Z",
+    )
+    assert result.returncode == 2
+    assert "require an explicit --station-name" in result.stderr
+    assert result.stdout == ""
+
+
+def test_several_stations_are_planned_independently():
+    result = run_cli(
+        "--source", "sonic", "--dry-run",
+        "--station-name", "ACRAS2-8", "--station-name", "ACRAS1-8",
+        "--start", "2025-08-08T10:00:00Z", "--end", "2025-08-08T11:00:00Z",
+    )
+    assert result.returncode == 0, result.stderr
+    sonic = [line for line in result.stdout.splitlines() if line.startswith("sonic\t")]
+    # Six 10-minute windows per station, each an independently tracked scope.
+    assert len(sonic) == 12
+    assert sum(line.startswith("sonic\tACRAS2-8\t") for line in sonic) == 6
+    assert sum(line.startswith("sonic\tACRAS1-8\t") for line in sonic) == 6
+
+
+def test_a_repeated_station_is_not_planned_twice():
+    result = run_cli(
+        "--source", "sonic", "--dry-run",
+        "--station-name", "ACRAS2-8", "--station-name", "ACRAS2-8",
         "--start", "2025-08-08T10:00:00Z", "--end", "2025-08-08T11:00:00Z",
     )
     assert result.returncode == 0, result.stderr
     sonic = [line for line in result.stdout.splitlines() if line.startswith("sonic\t")]
     assert len(sonic) == 6
-    assert all(line.startswith("sonic\tACRAS2-8\t") for line in sonic)
-
-
-def test_acras1_selection_is_rejected_before_any_connection():
-    result = run_cli(
-        "--source", "all", "--zone-id", "test-zone", "--dry-run",
-        "--station-name", "ACRAS1-8",
-        "--start", "2025-08-08T10:00:00Z", "--end", "2025-08-08T11:00:00Z",
-    )
-    assert result.returncode == 2
-    assert "invalid choice" in result.stderr
-    assert result.stdout == ""
 
 
 def test_execute_checks_credentials_before_connecting_to_any_service():

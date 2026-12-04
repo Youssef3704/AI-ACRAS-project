@@ -6,13 +6,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from acras.api import stamp
-from acras.config import Config, PROJECT_STATION
+from acras.config import Config
 from acras.extractors.flight import FlightExtractor
 from acras.extractors.meteo import MeteoExtractor
 from acras.extractors.reference import StationsExtractor, ZonesExtractor
 from acras.extractors.sonic import SERIES, SonicExtractor
 
 
+STATION = "ACRAS2-8"
 ZONE = "00000000-0000-0000-0000-000000000001"
 OTHER_ZONE = "00000000-0000-0000-0000-000000000002"
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
@@ -76,24 +77,60 @@ def test_acoustic_series_at_the_same_time_remain_distinct(config):
         {"startTime": epoch_ms, "values": [1, 2]},
         {"startTime": epoch_ms + 10_000, "values": [3, 4]},
     ] for series in SERIES}
-    rows = extractor.to_rows(PROJECT_STATION, payload, START, END)
+    rows = extractor.to_rows(STATION, payload, START, END)
     assert len(rows) == 6
     assert {row[1] for row in rows} == set(SERIES)
     assert {row[2] for row in rows} == {START}
     invalid = deepcopy(payload)
     invalid[SERIES[0]][0]["values"] = [float("nan")]
     with pytest.raises(ValueError, match="finite numbers"):
-        extractor.to_rows(PROJECT_STATION, invalid, START, END)
+        extractor.to_rows(STATION, invalid, START, END)
     invalid = deepcopy(payload)
     invalid[SERIES[0]][0]["startTime"] = "not epoch milliseconds"
     with pytest.raises(ValueError, match="epoch milliseconds"):
-        extractor.to_rows(PROJECT_STATION, invalid, START, END)
+        extractor.to_rows(STATION, invalid, START, END)
+
+
+def test_absent_acoustic_series_do_not_fail_the_window(config):
+    """The API sends null for a missing band or array.
+
+    Failing the window would discard the series that did arrive and the retry
+    would fail identically forever, so absent series are skipped instead.
+    """
+    extractor = SonicExtractor(None, None, config)
+    epoch_ms = int(START.timestamp() * 1000)
+    payload = {series: [{"startTime": epoch_ms, "values": [1, 2]}] for series in SERIES}
+
+    nulled = dict(payload, lfAzimuth=None)
+    rows = extractor.to_rows(STATION, nulled, START, END)
+    assert {row[1] for row in rows} == set(SERIES) - {"lfAzimuth"}
+
+    absent = {s: v for s, v in payload.items() if s != "vlfElevation"}
+    rows = extractor.to_rows(STATION, absent, START, END)
+    assert {row[1] for row in rows} == set(SERIES) - {"vlfElevation"}
+
+    # No rows, but no exception: the window is recorded 'ok' and not re-fetched.
+    assert extractor.to_rows(STATION, {s: None for s in SERIES}, START, END) == []
+
+    null_values = deepcopy(payload)
+    null_values[SERIES[0]] = [
+        {"startTime": epoch_ms, "values": None},
+        {"startTime": epoch_ms + 1_000, "values": [3, 4]},
+    ]
+    rows = extractor.to_rows(STATION, null_values, START, END)
+    assert [row[3] for row in rows if row[1] == SERIES[0]] == [[3, 4]]
+
+    # A schema change is still an error; an absent measurement is not.
+    with pytest.raises(ValueError, match="Unexpected acoustic series"):
+        extractor.to_rows(STATION, dict(payload, newSeries=[]), START, END)
+    with pytest.raises(ValueError, match="frame array or null"):
+        extractor.to_rows(STATION, dict(payload, lfAzimuth="nope"), START, END)
 
 
 @pytest.mark.parametrize("cls,scope,selector", [
     (FlightExtractor, ZONE, "zoneId"),
     (MeteoExtractor, ZONE, "zoneId"),
-    (SonicExtractor, PROJECT_STATION, "stationName"),
+    (SonicExtractor, STATION, "stationName"),
 ])
 def test_scope_selectors_and_utc_conversion(config, cls, scope, selector):
     params = cls(None, None, config).params(
@@ -105,7 +142,7 @@ def test_scope_selectors_and_utc_conversion(config, cls, scope, selector):
 @pytest.mark.parametrize("cls,scope,duration", [
     (FlightExtractor, ZONE, timedelta(hours=1, seconds=1)),
     (MeteoExtractor, ZONE, timedelta(days=1, seconds=1)),
-    (SonicExtractor, PROJECT_STATION, timedelta(hours=1, seconds=1)),
+    (SonicExtractor, STATION, timedelta(hours=1, seconds=1)),
 ])
 def test_api_limits_are_enforced(config, cls, scope, duration):
     with pytest.raises(ValueError, match="at most"):
@@ -123,13 +160,17 @@ def test_reference_mappings_use_nested_account_and_station_registry(config):
     rows = station.to_rows([{
         "id": 1, "name": "ACRAS1-8", "latitude": 1.5, "longitude": 3.5,
     }, {
-        "id": 2, "name": PROJECT_STATION, "latitude": 1.5, "longitude": 3.5,
+        "id": 2, "name": STATION, "latitude": 1.5, "longitude": 3.5,
         "altitude": 100, "nbSensors": 8, "sampleRate": 1600,
     }])
     assert station.path == "/station-registry"
-    assert len(rows) == 1
-    assert dict(zip(station.columns, rows[0]))["name"] == PROJECT_STATION
-    assert dict(zip(station.columns, rows[0]))["sample_rate"] == 1600
+    # The whole registry is stored; which stations get acoustic data is chosen
+    # per call, and resolving any station's id needs all of them here.
+    assert len(rows) == 2
+    stored = {dict(zip(station.columns, row))["name"]: dict(zip(station.columns, row))
+              for row in rows}
+    assert set(stored) == {"ACRAS1-8", STATION}
+    assert stored[STATION]["sample_rate"] == 1600
 
 
 def test_query_timestamps_require_timezone_and_do_not_truncate_fractional_seconds():
@@ -144,25 +185,19 @@ def test_config_repr_does_not_expose_credentials(config):
     assert config.database_url not in repr(config)
 
 
-def test_config_rejects_an_environment_selecting_another_station(monkeypatch):
-    monkeypatch.setenv("ACRAS_STATION_NAME", "ACRAS1-8")
-    with pytest.raises(ValueError, match="only supports station ACRAS2-8"):
-        Config.from_env()
+def test_an_empty_registry_is_not_marked_successful(config):
+    with pytest.raises(ValueError, match="registry is empty"):
+        StationsExtractor(None, None, config).to_rows([])
 
 
-def test_registry_without_acras2_is_not_marked_successful(config):
-    with pytest.raises(ValueError, match="exactly one ACRAS2-8"):
-        StationsExtractor(None, None, config).to_rows([{"id": 1, "name": "ACRAS1-8"}])
-
-
-def test_direct_acoustic_extractor_calls_reject_acras1_before_io(config):
+def test_any_station_can_be_extracted(config):
+    """Station is a scope, not a setting: nothing hardcodes one name."""
     extractor = SonicExtractor(None, None, config)
-    actions = (
-        lambda: extractor.run(["ACRAS1-8"], START, END),
-        lambda: extractor.params("ACRAS1-8", START, END),
-        lambda: extractor.to_rows("ACRAS1-8", {}, START, END),
-        lambda: extractor._write([("ACRAS1-8", SERIES[0], START, [1, 2])]),
-    )
-    for action in actions:
-        with pytest.raises(ValueError, match="only supports station ACRAS2-8"):
-            action()
+    assert extractor.params("ACRAS1-8", START, END)["stationName"] == "ACRAS1-8"
+    assert extractor.to_rows("ACRAS1-8", {}, START, END) == []
+
+    epoch_ms = int(START.timestamp() * 1000)
+    payload = {series: [{"startTime": epoch_ms, "values": [1, 2]}] for series in SERIES}
+    for name in ("ACRAS1-8", STATION, "ACRAS9-9"):
+        rows = extractor.to_rows(name, payload, START, END)
+        assert {row[0] for row in rows} == {name}

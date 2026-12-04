@@ -5,16 +5,34 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta
 import hashlib
+import logging
 import math
 from pathlib import Path
 from typing import Any, Sequence
 
-from ..config import require_project_station
 from ..storage.parquet import ParquetStore
-from .base import Stats, WindowedExtractor
+from .base import WindowedExtractor
 from .common import timestamp, utc_hour, window_params
 
+log = logging.getLogger(__name__)
 
+
+# Two analysis bands, read off the ACRAS program: vlf = 0-40 Hz (helicopter
+# main-rotor fundamentals), lf = 40-800 Hz (blade harmonics, tail rotor).
+# Spectrogram is power per frequency bin; Azimuth is the bearing the energy
+# arrived from and Elevation its angle above the horizon.
+#
+# Spectrogram bins are frequency; azimuth and elevation are DOA (direction of
+# arrival) distributions over angle, one intensity per angular bin, NOT one
+# angle per frequency bin. The program plots all six as angle-vs-time heatmaps.
+#
+# Measured widths, 1451 values per frame in total:
+#   lfSpectrogram  801   40-800 Hz, 0.95 Hz/bin: bin k = 40 + 0.95*k
+#   vlfSpectrogram 200   0-40 Hz at 0.2 Hz/bin
+#   lfAzimuth      180   360 deg at 2 deg/bin, running N-E-S-W
+#   vlfAzimuth     180   same axis
+#   lfElevation     45   0-90 deg at 2 deg/bin, horizon to overhead
+#   vlfElevation    45   same axis
 SERIES = (
     "lfSpectrogram", "lfAzimuth", "lfElevation",
     "vlfSpectrogram", "vlfAzimuth", "vlfElevation",
@@ -30,15 +48,7 @@ class SonicExtractor(WindowedExtractor):
     def window(self) -> timedelta:
         return self.config.sonic_window
 
-    def run(
-        self, scopes: Sequence[str], start: datetime, end: datetime, *, resume: bool = True
-    ) -> Stats:
-        for scope in scopes:
-            require_project_station(scope)
-        return super().run(scopes, start, end, resume=resume)
-
     def params(self, scope: str, start: datetime, end: datetime) -> dict[str, Any]:
-        require_project_station(scope)
         return window_params(
             scope, start, end, selector="stationName", maximum=timedelta(hours=1)
         )
@@ -46,14 +56,24 @@ class SonicExtractor(WindowedExtractor):
     def to_rows(
         self, scope: str, payload: Any, start: datetime, end: datetime
     ) -> list[Sequence[Any]]:
-        require_project_station(scope)
-        if not isinstance(payload, dict) or set(payload) != set(SERIES):
-            raise ValueError("Expected the six documented acoustic series")
+        if not isinstance(payload, dict):
+            raise ValueError("Acoustic payload must be an object")
+        # A missing band or array comes back null, per the API documentation.
+        # Skip those and keep the series that did arrive: failing the window
+        # would cost the other five too, and the retry would fail identically
+        # forever. Unknown keys still raise -- that is a schema change, not an
+        # absent measurement.
+        unknown = set(payload) - set(SERIES)
+        if unknown:
+            raise ValueError(f"Unexpected acoustic series: {', '.join(sorted(unknown))}")
         rows = []
         for series in SERIES:
-            frames = payload[series]
+            frames = payload.get(series)
+            if frames is None:
+                log.info("%s[%s] %s: %s absent", self.name, scope, start.isoformat(), series)
+                continue
             if not isinstance(frames, list):
-                raise ValueError(f"{series} must be a frame array")
+                raise ValueError(f"{series} must be a frame array or null")
             for frame in frames:
                 if not isinstance(frame, dict):
                     raise ValueError("Acoustic frame must be an object")
@@ -64,18 +84,19 @@ class SonicExtractor(WindowedExtractor):
                 if not start <= moment < end:
                     continue
                 values = frame.get("values")
-                if not isinstance(values, list) or not values or any(
+                if values is None or values == []:
+                    continue
+                if not isinstance(values, list) or any(
                     isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
                     for v in values
                 ):
-                    raise ValueError("Acoustic values must be a nonempty array of finite numbers")
+                    raise ValueError("Acoustic values must be an array of finite numbers")
                 rows.append((scope, series, moment, values))
         return rows
 
     def _write(self, rows: Sequence[Sequence[Any]]) -> int:
         groups = defaultdict(list)
         for station, series, moment, values in rows:
-            require_project_station(station)
             groups[(station, series, utc_hour(moment))].append({"start_time": moment, "values": values})
         store = ParquetStore(self.config.data_dir)
         added = 0

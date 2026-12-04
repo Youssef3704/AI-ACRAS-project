@@ -3,10 +3,12 @@
 Helicopter detection and type classification using processed ACRAS observations
 (EPFL, IAV, and armasuisse).
 
-**Project station: ACRAS2-8 only.** Acoustic extraction defaults to this station
-and rejects other station names. The station registry response is filtered before
-storage so only ACRAS2-8 metadata is imported. Flight and weather remain zone-based;
-every selected zone is checked against ACRAS2-8's coordinates before extraction.
+**Stations are a scope, not a setting.** Acoustic extraction takes one or more
+station names per run (`--station-name`, repeatable); each is tracked
+independently, so adding one later only downloads what is missing for it. The
+full station registry is stored, since resolving a name to its id, coordinates
+or sample rate needs it. Flight and weather remain zone-based, and every
+selected zone is checked to contain at least one selected station.
 
 ## Extraction status
 
@@ -66,7 +68,7 @@ cp -n .env.example .env
 ```
 
 Edit `.env` locally: set a valid replacement API key, the zone ID obtained from
-`/zones`, the project station name `ACRAS2-8`, and `DATABASE_URL`. Never
+`/zones`, and `DATABASE_URL`. Stations are passed per run, not stored here. Never
 share or commit the API key. Revoke any key exposed in a screenshot, curl command,
 or chat, and do not reuse it for further requests.
 
@@ -104,10 +106,10 @@ python scripts/download_data.py \
   --dry-run
 ```
 
-Replace the zone placeholder with your verified ID. Repeat `--zone-id` only for
-additional zones covering ACRAS2-8. The station is fixed: `--station-name ACRAS2-8`
-is optional and other station values are rejected. This example plans eight
-requests before skipping committed coverage.
+Replace the zone placeholder with your verified ID. Repeat `--zone-id` for
+additional zones and `--station-name` for additional stations; acoustic runs
+require at least one station. This example plans eight requests before skipping
+committed coverage.
 
 After setup, download a small first sample:
 
@@ -117,13 +119,13 @@ python scripts/download_data.py \
   --start 2025-08-08T10:21:20Z \
   --end 2025-08-08T10:21:30Z \
   --zone-id "$ACRAS_ZONE_ID" \
-  --station-name "$ACRAS_STATION_NAME" \
+  --station-name ACRAS2-8 \
   --execute
 ```
 
 The command applies migrations, refreshes references, validates selectors, and
-runs the extractors. Every flight/weather run checks that ACRAS2-8's coordinates
-lie within each selected zone's bounds, including runs of just one source. Zone
+runs the extractors. Every selected station must have coordinates in the
+registry, and each selected zone must contain at least one of them. Zone
 observations may still cover the surrounding region; they are not measurements
 from another acoustic station. Geographic containment does not prove an official
 assignment or aircraft audibility.

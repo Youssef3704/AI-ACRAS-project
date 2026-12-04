@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Sequence
 from uuid import UUID
 
-from ..config import PROJECT_STATION
 from .base import StaticExtractor
 from .common import records, text
 
@@ -41,7 +40,12 @@ class ZonesExtractor(StaticExtractor):
 
 
 class StationsExtractor(StaticExtractor):
-    """Retain only ACRAS2-8 from the service's full station registry."""
+    """The service's full station registry.
+
+    Every station is kept: which ones acoustic data is pulled for is decided
+    per call by the scope passed to the extractor or loader, and resolving a
+    station name to its id or coordinates needs the whole registry here.
+    """
 
     name = "stations"
     path = "/station-registry"
@@ -56,8 +60,6 @@ class StationsExtractor(StaticExtractor):
     def to_rows(self, payload: Any) -> list[Sequence[Any]]:
         rows = []
         for record in records(payload):
-            if record.get("name") != PROJECT_STATION:
-                continue
             station_id = record.get("id")
             if isinstance(station_id, bool) or not isinstance(station_id, int):
                 raise ValueError("Station id must be an integer")
@@ -66,6 +68,6 @@ class StationsExtractor(StaticExtractor):
                 record.get("latitude"), record.get("longitude"), record.get("altitude"),
                 record.get("nbSensors"), record.get("sampleRate"),
             ))
-        if len(rows) != 1:
-            raise ValueError(f"Expected exactly one {PROJECT_STATION} station in the registry")
+        if not rows:
+            raise ValueError("The station registry is empty")
         return rows

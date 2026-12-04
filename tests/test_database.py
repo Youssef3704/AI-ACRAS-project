@@ -6,47 +6,21 @@ creates and removes its own unique schema. Do not point this at production.
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-import os
 from types import SimpleNamespace
 from uuid import uuid4
 
-import psycopg
-from psycopg import sql
-from psycopg.rows import dict_row
 import pytest
 
-from acras import db
-from acras.config import PROJECT_STATION
+
 from acras.extractors.flight import FlightExtractor
 from acras.extractors.meteo import MeteoExtractor
 from acras.extractors.reference import StationsExtractor, ZonesExtractor
 from acras.extractors.sonic import SERIES, SonicExtractor
 
 
+STATION = "ACRAS2-8"
 ZONE = "00000000-0000-0000-0000-000000000001"
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
-
-
-@pytest.fixture
-def database():
-    url = os.environ.get("ACRAS_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Set ACRAS_TEST_DATABASE_URL to run real PostgreSQL integration tests")
-    schema = f"acras_test_{uuid4().hex}"
-    conn = psycopg.connect(url, row_factory=dict_row, connect_timeout=5)
-    try:
-        conn.execute(sql.SQL("create schema {}").format(sql.Identifier(schema)))
-        conn.execute(sql.SQL("set search_path to {}, public").format(sql.Identifier(schema)))
-        conn.commit()
-        assert db.run_migrations(conn) == ["001_schema.sql", "002_ingest_gap_coverage.sql"]
-        assert db.run_migrations(conn) == []
-        yield conn
-    finally:
-        conn.rollback()
-        conn.execute("set search_path to public")
-        conn.execute(sql.SQL("drop schema if exists {} cascade").format(sql.Identifier(schema)))
-        conn.commit()
-        conn.close()
 
 
 def references(conn, config):
@@ -54,7 +28,7 @@ def references(conn, config):
         "id": ZONE, "name": "Synthetic zone", "latMin": 0, "latMax": 2,
         "lngMin": 0, "lngMax": 2,
     }] if path == "/zones" else [{
-        "id": 1, "name": PROJECT_STATION, "latitude": 1, "longitude": 1,
+        "id": 1, "name": STATION, "latitude": 1, "longitude": 1,
         "nbSensors": 8, "sampleRate": 1600,
     }])
     assert not ZonesExtractor(client, conn, config).run().failures
@@ -97,7 +71,7 @@ def test_acoustic_manifest_remains_valid_after_database_rollback(database, confi
                 for series in SERIES}
 
     sonic = SonicExtractor(SimpleNamespace(get=get), database, config)
-    assert sonic.run([PROJECT_STATION], START, START + timedelta(seconds=20)).rows_written == 12
+    assert sonic.run([STATION], START, START + timedelta(seconds=20)).rows_written == 12
     prior = database.execute(
         "select path from sonic_frame_file where series = 'lfSpectrogram'"
     ).fetchone()["path"]
@@ -107,7 +81,7 @@ def test_acoustic_manifest_remains_valid_after_database_rollback(database, confi
     database.execute("""create trigger reject_manifest before insert or update on sonic_frame_file
         for each row execute function reject_manifest()""")
     database.commit()
-    result = sonic.run([PROJECT_STATION], START + timedelta(seconds=20), START + timedelta(seconds=30))
+    result = sonic.run([STATION], START + timedelta(seconds=20), START + timedelta(seconds=30))
     assert result.failures
     current = database.execute(
         "select path from sonic_frame_file where series = 'lfSpectrogram'"

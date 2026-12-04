@@ -12,7 +12,6 @@ import logging
 import sys
 from uuid import UUID
 
-from acras.config import PROJECT_STATION
 
 
 def utc_timestamp(value: str) -> datetime:
@@ -27,31 +26,48 @@ def utc_timestamp(value: str) -> datetime:
     return moment.astimezone(timezone.utc)
 
 
-def verify_scopes(conn, zone_ids):
-    """Verify every selected zone contains the project's ACRAS2-8 station.
+def verify_scopes(conn, zone_ids, station_names):
+    """Verify every selected zone contains at least one selected station.
 
     Bounding-box containment is a geographic consistency check, not proof of
     an official station-to-zone assignment or an audible aircraft association.
     """
+    if not station_names:
+        return
     with conn.cursor() as cur:
         cur.execute(
-            "select latitude, longitude from station where name = %s", (PROJECT_STATION,)
+            "select name, latitude, longitude from station where name = any(%s)",
+            (list(station_names),),
         )
-        station = cur.fetchone()
-        if not station or station["latitude"] is None or station["longitude"] is None:
-            raise ValueError(f"{PROJECT_STATION} coordinates are missing from the station registry")
+        stations = {row["name"]: row for row in cur.fetchall()}
+        missing = set(station_names) - set(stations)
+        if missing:
+            raise ValueError(f"Not in the station registry: {', '.join(sorted(missing))}")
+        # Every selected station needs coordinates: one that has none cannot be
+        # verified against any zone, and letting it through on the strength of
+        # a different station's position is how unverified data gets downloaded.
+        unlocated = sorted(
+            name for name, row in stations.items()
+            if row["latitude"] is None or row["longitude"] is None
+        )
+        if unlocated:
+            raise ValueError(
+                f"Station coordinates are missing from the registry: {', '.join(unlocated)}"
+            )
+        located = list(stations.values())
         for zone in zone_ids:
             cur.execute("select lat_min, lat_max, lng_min, lng_max from zone where id = %s", (zone,))
             bounds = cur.fetchone()
             if not bounds:
                 raise ValueError("A selected zone is not accessible in the zone registry")
             if any(bounds[key] is None for key in ("lat_min", "lat_max", "lng_min", "lng_max")):
-                raise ValueError(f"Zone bounds are missing; cannot verify coverage of {PROJECT_STATION}")
-            if not (
+                raise ValueError("Zone bounds are missing; cannot verify station coverage")
+            if not any(
                 bounds["lat_min"] <= station["latitude"] <= bounds["lat_max"]
                 and bounds["lng_min"] <= station["longitude"] <= bounds["lng_max"]
+                for station in located
             ):
-                raise ValueError(f"A selected zone does not contain {PROJECT_STATION}")
+                raise ValueError("A selected zone contains none of the selected stations")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,8 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end", type=utc_timestamp, required=True, help="Exclusive end of the period")
     parser.add_argument("--zone-id", action="append", default=[], help="Repeat for multiple zones")
     parser.add_argument(
-        "--station-name", choices=(PROJECT_STATION,), default=PROJECT_STATION,
-        help=f"Project station, fixed to {PROJECT_STATION}",
+        "--station-name", action="append", default=[],
+        help="Station for acoustic data. Repeat for multiple stations.",
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="Preview without credentials or connections")
@@ -77,7 +93,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Flight and weather requests require an explicit --zone-id")
     if any(not value.strip() for value in args.zone_id):
         parser.error("Zone selectors cannot be empty")
-    stations = [PROJECT_STATION]
+    if "sonic" in sources and not args.station_name:
+        parser.error("Acoustic requests require an explicit --station-name")
+    if any(not value.strip() for value in args.station_name):
+        parser.error("Station selectors cannot be empty")
+    stations = list(dict.fromkeys(args.station_name))
 
     from acras.config import Config
     from acras.extractors.base import iter_windows
@@ -126,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
                 stats = reference(client, conn, config).run()
                 if stats.failures:
                     raise RuntimeError("Reference metadata extraction failed; check the error log")
-            verify_scopes(conn, zones)
+            verify_scopes(conn, zones, stations)
             extractors = {"flight": FlightExtractor, "meteo": MeteoExtractor, "sonic": SonicExtractor}
             failures = 0
             for source in sources:

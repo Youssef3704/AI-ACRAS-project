@@ -85,6 +85,26 @@ def insert_many(
 # --------------------------------------------------------------- bookkeeping
 
 
+def last_successful_run(conn: Connection, extractor: str) -> datetime | None:
+    """When a reference extractor last completed, or None if it never has.
+
+    Static routes record one audit row per run with no window, so this is the
+    newest 'ok' row rather than interval coverage. Blind to rows_written, like
+    `committed_windows`: an upsert that changed nothing still means the fetch
+    happened.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """select max(coalesce(finished_at, started_at)) as last_ok
+                 from ingest_run
+                where extractor = %s and status = 'ok'
+                  and window_from is null and window_to is null""",
+            (extractor,),
+        )
+        row = cur.fetchone()
+        return row["last_ok"] if row else None
+
+
 def committed_windows(
     conn: Connection, extractor: str, scope_key: str, start: datetime, end: datetime
 ) -> list[tuple[datetime, datetime]]:

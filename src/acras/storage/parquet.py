@@ -31,6 +31,10 @@ class ParquetStore:
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = Path(data_dir).resolve()
 
+    def resolve(self, relative: Path) -> Path:
+        """Absolute path of a manifest entry, checked against the data dir."""
+        return self._resolve(relative)
+
     def _resolve(self, relative: Path) -> Path:
         if relative.is_absolute():
             raise ValueError("Acoustic file paths must be relative")
