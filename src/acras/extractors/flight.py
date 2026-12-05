@@ -76,17 +76,10 @@ class FlightExtractor(WindowedExtractor):
 
     def _write(self, rows: Sequence[Sequence[Any]]) -> int:
         written = super()._write(rows)
-        metadata = []
-        for row in rows:
-            data = dict(zip(self.columns, row))
-            metadata.append((
-                data["icao24"], data["registration"], data["icao_type_code"],
-                data["category"], data["date_time"], data["date_time"],
-            ))
         db.insert_many(
             self.conn, "aircraft",
             ("icao24", "registration", "icao_type_code", "best_category", "first_seen", "last_seen"),
-            metadata,
+            self._airframes(rows),
             conflict="""on conflict (icao24) do update set
                 registration = coalesce(excluded.registration, aircraft.registration),
                 icao_type_code = coalesce(excluded.icao_type_code, aircraft.icao_type_code),
@@ -96,3 +89,40 @@ class FlightExtractor(WindowedExtractor):
                 updated_at = now()""",
         )
         return written
+
+    def _airframes(self, rows: Sequence[Sequence[Any]]) -> list[tuple[Any, ...]]:
+        """One upsert row per distinct airframe, merged the way the conflict is.
+
+        A busy hour holds ~19,000 observations of only ~500 airframes. Upserting
+        per observation ran 19,000 UPDATEs instead of 500, and because every
+        Postgres UPDATE writes a new row version and marks the old one dead,
+        `aircraft` reached 19.7M dead tuples and 1.4 GB for 8,000 live rows.
+
+        Sorted by icao24 so concurrent runs take index locks in the same order.
+        Two backfills at once previously deadlocked here, each holding a lock
+        the other needed.
+        """
+        merged: dict[str, list[Any]] = {}
+        for row in rows:
+            data = dict(zip(self.columns, row))
+            icao24 = data["icao24"]
+            if icao24 is None:
+                continue
+            seen = data["date_time"]
+            current = merged.get(icao24)
+            if current is None:
+                merged[icao24] = [
+                    icao24, data["registration"], data["icao_type_code"],
+                    data["category"], seen, seen,
+                ]
+                continue
+            # coalesce / least / greatest, matching the ON CONFLICT clause so a
+            # window merged here is indistinguishable from one merged by the
+            # server across windows.
+            for index, column in ((1, "registration"), (2, "icao_type_code"), (3, "category")):
+                if current[index] is None:
+                    current[index] = data[column]
+            if seen is not None:
+                current[4] = seen if current[4] is None else min(current[4], seen)
+                current[5] = seen if current[5] is None else max(current[5], seen)
+        return [tuple(value) for _, value in sorted(merged.items())]
