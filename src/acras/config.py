@@ -8,8 +8,26 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+
+#: Earliest moment the API is known to serve. A property of the dataset, not
+#: of this machine, so it is a constant rather than an environment variable.
+#: Use it instead of retyping a datetime: `load(zone, DATA_START, DATA_START +
+#: timedelta(days=1))`. Widen it if the service turns out to go back further.
+#:
+#: Measured by probing /flight-data/historic, not assumed: 2025-06-14 returns
+#: nothing, 2025-06-15 nothing until the afternoon, 2025-06-15 22:00Z returns
+#: 1725 records. Earlier probes (2024-06, 2025-01, 2025-04, 2025-06-01) are all
+#: empty. Midnight of the first day with data, so the leading empty hours are
+#: cheap no-ops rather than a boundary to get exactly right.
+DATA_START = datetime(2025, 6, 15, tzinfo=timezone.utc)
+
+
+def day(year: int, month: int, number: int) -> datetime:
+    """A UTC midnight, for the ranges these loaders take."""
+    return datetime(year, month, number, tzinfo=timezone.utc)
 
 
 def _env(name: str, default: str | None = None, *, required: bool = False) -> str:
