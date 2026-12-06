@@ -117,6 +117,15 @@ class DatasetSpec:
     #: How far from a pass still counts as a `near` negative.
     near_seconds: int = 600
 
+    #: Negatives are drawn as contiguous runs this long rather than as
+    #: isolated seconds. Every moment carries `t` seconds of audio history,
+    #: and scattered seconds share none of theirs: 1,910 scattered negatives
+    #: a day need the whole day downloaded (252 GiB over the range, both
+    #: stations), the same number in 20 s runs needs 9% of it (23 GiB).
+    #: Within a run the rows are views of one ambient scene, which is the
+    #: trade -- 20 s still leaves ~95 independent scenes a day.
+    negative_block_seconds: int = 20
+
     #: Weather older than this is written as NaN. Not a freshness filter --
     #: weather barely moves in fifteen minutes, and the cadence is fifteen
     #: minutes. Two hours only catches a real coverage hole, where the nearest
@@ -261,6 +270,8 @@ def build_detection_dataset(
     asked for. Pass an already-reviewed `plan` to skip re-planning.
     """
 
+    import pandas as pd
+
     spec = spec or DatasetSpec()
     plan = plan or plan_detection_dataset(
         flight=flight,
@@ -345,6 +356,12 @@ def _select_negative_rows_while_excluding_too_close_to_positives(labels: "pd.Dat
     labels = labels[(labels["moment"] >= start_interval)
                     & (labels["moment"] < end_interval_datetime)]
 
+    # Sorted explicitly, because the stratum sampler reads *adjacent rows* as
+    # adjacent seconds: that is what makes a run share its audio history. The
+    # masks below preserve whatever order arrives, so relying on label_moments
+    # to have ordered them would make the guarantee incidental.
+    labels = labels.sort_values("moment", kind="stable")
+
     #select based on how much positives we have on that interval we select positive * negatives per positive * the rate of each category
 
     positives = labels["present"].sum()
@@ -359,11 +376,13 @@ def _select_negative_rows_while_excluding_too_close_to_positives(labels: "pd.Dat
     aircraft = labels[labels["negative_status"].isin(("near", "random"))
                       & (labels["other_aircraft"] == True)]
 
-    # min(): a pool smaller than its quota is normal, especially aircraft.
-    # sample() raises instead of under-delivering.
-    return (near.sample(n=min(near_length, len(near)), random_state=spec.seed),
-            random_rows.sample(n=min(random_length, len(random_rows)), random_state=spec.seed),
-            aircraft.sample(n=min(different_aircraft_length, len(aircraft)), random_state=spec.seed))
+    # Drawn as contiguous runs, not as isolated seconds: every moment carries
+    # `t` seconds of audio history, and scattered moments share none of theirs,
+    # so the union of their histories saturates the day. See the sampler.
+    pick = _pick_negatives_within_group_by_stratum
+    return (pick(near, near_length, spec),
+            pick(random_rows, random_length, spec),
+            pick(aircraft, different_aircraft_length, spec))
 
 
 
@@ -534,6 +553,64 @@ def _attach_weather(
 
 # ------------------------------------------------------------------ sampling
 
+def _pick_negatives_within_group_by_stratum(
+    negatives_of_that_group: "pd.DataFrame",
+    negatives_needed_in_that_group: int,
+    spec: DatasetSpec,
+) -> "pd.DataFrame":
+    """Take the needed negatives as contiguous runs, one run per stratum.
+
+    Contiguity is the whole point: a moment carries `t` seconds of audio
+    history, scattered moments share none of theirs, and the union of their
+    histories saturates the day. Runs share almost all of theirs, which is
+    the difference between downloading 252 GiB and 23 GiB.
+
+    Strata are counted in **row positions**, not index labels. This frame
+    holds only the eligible rows, so its index has holes wherever a positive
+    or a guarded second was dropped: `max - min + 1` overstates the row count
+    and label arithmetic walks off the end of the frame. Positions also make
+    the runs disjoint by construction, since run `b` stays inside stratum
+    `b`.
+
+    A run of consecutive rows can still straddle a hole and so cover two
+    stretches of time rather than one. That is harmless -- `_sonic_spans`
+    merges real intervals, not row counts -- it just shares slightly less
+    history than a clean run would.
+    """
+    per_run = max(1, spec.negative_block_seconds // spec.stride)
+    total = len(negatives_of_that_group)
+    needed = min(int(negatives_needed_in_that_group), total)
+    if needed <= 0:
+        return negatives_of_that_group.iloc[:0]
+    if total <= per_run:
+        # fewer eligible rows than one run: take them all, up to what is owed
+        return negatives_of_that_group.iloc[:needed]
+
+    # Round the run count up so the strata cover `needed`, and cap it so the
+    # runs fit without overlapping. Integer division then makes every stratum
+    # at least `per_run` wide, which is what lets the offset be drawn without
+    # any clamping below.
+    n_strata = min(-(-needed // per_run), total // per_run)
+    stratum = total // n_strata
+
+    rng = np.random.default_rng(spec.seed)
+    positions: list[int] = []
+    for b in range(n_strata):
+        start = b * stratum + int(rng.integers(0, stratum - per_run + 1))
+        positions.extend(range(start, start + per_run))
+
+    # The loop normally overshoots, since n_strata was rounded up. It falls
+    # short only when the cap bit -- `needed` close to the whole supply, so
+    # n_strata is limited by how many runs fit rather than by what is owed.
+    # The rows past the last stratum are a contiguous run themselves, so they
+    # close the gap without scattering anything.
+    if len(positions) < needed:
+        positions.extend(range(n_strata * stratum, total))
+
+    # Trim the overshoot off the last run rather than shaving a share off
+    # every one: one stratum of a hundred ends up short, which is cheaper to
+    # read than spreading the remainder across all of them.
+    return negatives_of_that_group.iloc[positions[:needed]]
 
 
 def _sonic_spans(
