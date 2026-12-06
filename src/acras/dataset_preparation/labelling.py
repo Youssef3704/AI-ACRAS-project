@@ -50,24 +50,50 @@ ROTORCRAFT_CATEGORY = "A7"
 #:
 #: This whitelist exists because `aircraft.best_category` is a coalesce, so a
 #: single spurious A7 broadcast tags an airframe forever: the A7 set for this
-#: zone also contains B77W (Boeing 777-300ER) and C212 (CASA C-212), which are
-#: fixed-wing. Filtering on the category alone would label a 777 a helicopter.
-#: Widen this as the backfill reveals more types; re-derive it with
+#: zone also contains B77W (Boeing 777-300ER), C212 (CASA C-212) and P68
+#: (Partenavia P.68), all fixed-wing. Filtering on the category alone would
+#: label a 777 a helicopter.
+#:
+#: A designator left out of this set is worse than one wrongly included: it is
+#: not merely dropped, it becomes `other_aircraft` and is drawn into the
+#: *aircraft negative* pool, so a real helicopter teaches the model that its
+#: own sound is not a helicopter.
+#:
+#: Checked 2026-12-06 against the Doc 8643 dataset itself
+#: (POST https://doc8643.icao.int/external/aircrafttypes -- 7,262 entries),
+#: by `AircraftDescription in {Helicopter, Gyrocopter, Tilt-wing}`, over every
+#: designator the backfill has seen. Re-derive with
 #: `select distinct icao_type_code from aircraft where best_category = 'A7'`
-#: and check each one before adding it.
+#: and check each one against that dataset before adding it.
 ROTORCRAFT_TYPES = frozenset(
     {
         "A109",  # Leonardo A109
+        "A119",  # Leonardo A119 Koala
         "A139",  # Leonardo AW139
+        "A169",  # Leonardo AW169
+        "ALO3",  # Aerospatiale SA316 Alouette III
         "AS32",  # Airbus AS332 Super Puma
         "AS50",  # Airbus AS350 Ecureuil
+        "AS55",  # Airbus AS355 Ecureuil 2
         "B407",  # Bell 407
         "B429",  # Bell 429
         "B505",  # Bell 505 Jet Ranger X
+        "CLON",  # AutoGyro Cavalon -- a *gyrocopter*: Doc 8643 calls it
+        #          rotorcraft, but the rotor autorotates and the noise is the
+        #          pusher propeller, so it carries no engine-driven
+        #          blade-passage tone. One airframe, never yet inside 5 km.
+        #          Drop it if the type model starts confusing it for a
+        #          helicopter.
+        "EC20",  # Airbus H120 Colibri
         "EC30",  # Airbus EC130
         "EC35",  # Airbus EC135
         "EC45",  # Airbus EC145 / BK117
+        "G2CA",  # Guimbal Cabri G2
+        "GAZL",  # Aerospatiale SA342 Gazelle
+        "H47",  # Boeing CH-47 Chinook
         "H160",  # Airbus H160
+        "KMAX",  # Kaman K-1200 K-Max
+        "R44",  # Robinson R44
         "R66",  # Robinson R66
     }
 )
