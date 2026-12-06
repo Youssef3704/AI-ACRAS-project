@@ -221,6 +221,8 @@ def label_moments(
     flights: "pd.DataFrame",
     station: Station,
     spec: LabelSpec = LabelSpec(),
+    covered_from: datetime | None = None,
+    covered_to: datetime | None = None,
 ) -> "pd.DataFrame":
     """Label each moment from one chunk of flight observations.
 
@@ -234,6 +236,10 @@ def label_moments(
     window silently produces negatives for moments whose evidence was simply not
     passed in -- the same class of error as treating un-fetched time as empty
     sky. Overlap consecutive chunks by `spec.label_lookback_seconds` to satisfy it.
+
+    Pass `covered_from`/`covered_to` -- the range you fetched. Otherwise the
+    coverage is inferred from the frame's own first and last rows, which reads
+    a quiet night as a short chunk and refuses it.
 
     Returns one row per moment with `present` (the detection target), `types`
     (a frozenset, the multi-label classification target -- empty when absent),
@@ -249,7 +255,14 @@ def label_moments(
     origin, span = _moment_grid(moments)
     required_from = origin - timedelta(seconds=spec.label_lookback_seconds)
     required_to = origin + timedelta(seconds=span - 1 - spec.offset_seconds)
-    _require_coverage(flights, required_from, required_to, spec)
+    _require_coverage(
+        flights,
+        required_from,
+        required_to,
+        spec,
+        covered_from=covered_from,
+        covered_to=covered_to,
+    )
 
     events = _occupancy_events(flights, station, spec, origin)
 
@@ -473,20 +486,39 @@ def _moment_grid(moments: Sequence[datetime]) -> tuple[datetime, int]:
 
 
 def _require_coverage(
-    flights: "pd.DataFrame", required_from: datetime, required_to: datetime, spec: LabelSpec
+    flights: "pd.DataFrame",
+    required_from: datetime,
+    required_to: datetime,
+    spec: LabelSpec,
+    *,
+    covered_from: datetime | None = None,
+    covered_to: datetime | None = None,
 ) -> None:
-    """Refuse a chunk that cannot answer the label window for every moment."""
+    """Refuse a chunk that cannot answer the label window for every moment.
+
+    `covered_from`/`covered_to` are the range the caller actually fetched, and
+    callers that know it must pass it. A frame's own earliest and latest rows
+    are *not* its coverage: a quiet night holds no rows at all, so inferring
+    the range from the data reads empty sky as a short chunk and aborts a
+    window that was fetched in full. Over Geneva the first hours of a UTC day
+    are the quiet ones, so the inference rejected most night windows.
+
+    Without them the inference is kept, for callers that cannot state a range.
+    """
     import pandas as pd
 
     if "date_time" not in flights.columns:
         raise ValueError("flights is missing the date_time column")
-    if flights.empty:
+    if covered_from is not None and covered_to is not None:
+        have_from, have_to = covered_from, covered_to
+    elif flights.empty:
         # An empty chunk is only honest if the caller states the range it covers,
         # which a DataFrame cannot carry. Treat it as no targets, not as a gap:
         # `uncovered_ranges` is what guards against un-fetched time upstream.
         return
-    stamps = pd.to_datetime(flights["date_time"], utc=True)
-    have_from, have_to = stamps.min(), stamps.max()
+    else:
+        stamps = pd.to_datetime(flights["date_time"], utc=True)
+        have_from, have_to = stamps.min(), stamps.max()
     if have_from > required_from:
         raise ValueError(
             f"flight chunk starts at {have_from} but the label window needs "
