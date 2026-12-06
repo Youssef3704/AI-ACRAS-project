@@ -30,12 +30,15 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence, Iterator
 
 from scipy.ndimage import distance_transform_edt
+import pyarrow as pa
+import pyarrow.parquet as pq
 import numpy as np
 from ..extractors.base import iter_windows
 from ..extractors.sonic import SERIES
@@ -82,6 +85,84 @@ WEATHER_COLUMNS = (
 #: so a model can be evaluated against each kind separately -- the headline
 #: number is meaningless if it is carried by easy night-time negatives.
 NEGATIVE_SOURCES = ("near", "aircraft", "random")
+
+#: Rows buffered before a Parquet row group is flushed. One group per window
+#: would give ~8,300 groups of ~300 rows over the full range, which reads 8x
+#: slower than ~50 large ones and bloats the footer with per-group metadata.
+ROW_GROUP_ROWS = 50_000
+
+#: One row per contiguous run of audio in `frames.bin`.
+#:
+#: `frames.bin` is a flat (n, VALUES_PER_FRAME) int16 array with no timestamps
+#: inside it, so two rows can be neighbours in the file and hours apart in
+#: time. This table is the only place that is recorded: within one segment,
+#: row k is exactly `start_time + k` seconds, which is what makes
+#: `position = segment.position + (moment - segment.start_time)` valid.
+#:
+#: `start_time` and `n_frames` describe the frames the API actually returned,
+#: never the span that was asked for. A missing second splits the run into two
+#: segments, which is what keeps the arithmetic above true rather than
+#: silently shifting every later frame.
+#: `end_time` is the last frame's own second, inclusive, so a segment reads as
+#: the closed interval [start_time, end_time] that it is. It is redundant with
+#: `start_time + n_frames`, and worth the four bytes: placing a row is then
+#: "which interval contains this moment", and checking its history is
+#: "moment - t + 1 >= start_time", instead of offset arithmetic that has to be
+#: got right in two places.
+SEGMENTS_SCHEMA = pa.schema(
+    [
+        ("segment_id", pa.int32()),
+        ("station", pa.string()),
+        ("start_time", pa.timestamp("us", tz="UTC")),
+        ("end_time", pa.timestamp("us", tz="UTC")),
+        ("n_frames", pa.int32()),
+        ("position", pa.int64()),
+    ]
+)
+
+#: One row per training example, declared explicitly rather than inferred.
+#:
+#: `ParquetWriter` demands an identical schema from every `write_table`, and
+#: inference varies with the data: a window where no helicopter flew has an
+#: empty `types` in every row and infers `list<null>` instead of
+#: `list<string>`, which is rejected -- in the middle of a build, hours into
+#: the sonic download. Passing this schema to `Table.from_pandas` casts
+#: instead of guessing.
+#:
+#: Floats are 32-bit throughout: it halves the memory on read and no field
+#: here carries more than a few significant digits. Weather is NaN wherever
+#: the nearest reading was staler than `weather_max_age_seconds`, so every
+#: weather column has to be a float even where the value is a code or a flag.
+ROWS_SCHEMA = pa.schema(
+    [
+        # identity
+        ("moment", pa.timestamp("us", tz="UTC")),
+        ("station", pa.string()),
+        # label
+        ("present", pa.bool_()),
+        ("types", pa.list_(pa.string())),
+        ("icao24", pa.list_(pa.string())),
+        ("n_in_ball", pa.int16()),
+        ("min_range_m", pa.float32()),
+        # provenance: `source` is the pool a row was drawn from, while
+        # `negative_status` is the band it sits in. They differ for the
+        # aircraft pool, which is drawn from both the near and random bands.
+        ("source", pa.string()),
+        ("negative_status", pa.string()),
+        ("other_aircraft", pa.bool_()),
+        # where the audio is. Resolved at build time against SEGMENTS_SCHEMA,
+        # with history_seconds of frames guaranteed to precede `position`
+        # inside the same segment, so training never checks.
+        ("segment_id", pa.int32()),
+        ("position", pa.int64()),
+        # split key. Grouping by day keeps a helicopter's whole pass, and the
+        # negatives sharing its ambient scene, on one side of the split.
+        ("group_day", pa.date32()),
+        # weather, as of `moment`, never after it
+        *((column, pa.float32()) for column in WEATHER_COLUMNS),
+        ("weather_age_s", pa.float32()),
+    ]
+)
 
 
 @dataclass(frozen=True)
@@ -132,10 +213,6 @@ class DatasetSpec:
     #: reading is hours or days away and would otherwise be carried in as if
     #: it described the moment.
     weather_max_age_seconds: int = 2 * 60 * 60
-
-    #: Match the negatives' hour-of-day histogram to the positives'. Without
-    #: this the model learns the day/night acoustic signature instead.
-    stratify_by_hour: bool = True
 
     #: Flight is read in chunks this long; chunks overlap by the label lookback.
     chunk_hours: int = 4
@@ -231,15 +308,50 @@ def plan_detection_dataset(
     if not targets:
         raise ValueError("station_names must not be empty")
 
-    labelled: list["pd.DataFrame"] = []
+    # Chunked for the same reason the build is: one `_label_range` over the
+    # whole range is 46M moments. Only four columns are kept per window, since
+    # a plan is read for its totals and its spans.
+    kept: list["pd.DataFrame"] = []
+    spans: dict[str, list[tuple[datetime, datetime]]] = {}
+    width = timedelta(hours=spec.chunk_hours)
     for station in targets:
-        labelled.extend(_label_range(flight, zone_id, station, start, end, spec))
-    if not labelled:
+        for window in _iter_window(start, end, width):
+            stop = min(window + width, end)
+            labels = _label_range(flight, zone_id, station, window, stop, spec)
+            if labels.empty:
+                continue
+            near, random_rows, aircraft = (
+                _select_negative_rows_while_excluding_too_close_to_positives(
+                    labels,
+                    spec=spec,
+                    start_interval=window,
+                    end_interval_datetime=stop,
+                )
+            )
+            positive = labels[
+                labels["present"]
+                & (labels["moment"] >= window)
+                & (labels["moment"] < stop)
+            ]
+            chosen = pd.concat(
+                [
+                    near.assign(source="near"),
+                    random_rows.assign(source="random"),
+                    aircraft.assign(source="aircraft"),
+                    positive.assign(source="positive"),
+                ],
+                ignore_index=True,
+                sort=False,
+            )
+            if chosen.empty:
+                continue
+            kept.append(chosen[["moment", "present", "source", "types"]])
+            spans.setdefault(station.name, []).extend(_sonic_spans(chosen, spec))
+
+    if not kept:
         return DatasetPlan(rows=_empty_rows(), sonic_spans={}, counts={"positive": 0})
 
-    everything = pd.concat(labelled, ignore_index=True)
-    rows = _select_rows(everything, spec)
-    spans = _sonic_spans(rows, spec)
+    rows = pd.concat(kept, ignore_index=True)
     counts = {"positive": int(rows["present"].sum())}
     for source in NEGATIVE_SOURCES:
         counts[f"negative_{source}"] = int((rows["source"] == source).sum())
@@ -273,16 +385,11 @@ def build_detection_dataset(
     import pandas as pd
 
     spec = spec or DatasetSpec()
-    plan = plan or plan_detection_dataset(
-        flight=flight,
-        stations=stations,
-        zone_id=zone_id,
-        station_names=station_names,
-        start=start,
-        end=end,
-        spec=spec,
-    )
-    log.info("plan: %s", plan.describe())
+    # Never plan here. Planning now labels and selects the whole range exactly
+    # as this loop does, so doing it implicitly would double the build's work
+    # to print one line. Plan when you want the estimate, then pass it.
+    if plan is not None:
+        log.info("plan: %s", plan.describe())
 
     target = Path(out_dir) / name
     target.mkdir(parents=True, exist_ok=True)
@@ -292,37 +399,159 @@ def build_detection_dataset(
 
     if not stations:
         raise ValueError("station_names must not be empty")
-    for station in stations:
-        span = timedelta(hours=spec.chunk_hours)
-        for current_window in _iter_window(start, end, span):
-            #here we make the creation of all the dataset from taking positive labels and their associated negatives
-            current_window_start = current_window
-            current_window_end = min(current_window + span, end)
-            #label the flights and find the required random negatives.
-            label_ranges = _label_range(flight, zone_id=zone_id, station=station, start=current_window_start, end=current_window_end, spec=spec)
 
-            #exclude columns that are negative next to the positive ones to avoid the model forcing to learn a helicopter that is just 5m away which is still audible
-            #now find corresponding negative labels in the three categories near/aircraft/random
-            near_n, random_n, aircraft_n = _select_negative_rows_while_excluding_too_close_to_positives(label_ranges,
-                                                                                                  spec=spec,
-                                                                                                  start_interval=current_window_start,
-                                                                                                  end_interval_datetime=current_window_end)
-            positive = label_ranges[label_ranges["present"]
-                                    & (label_ranges["moment"] >= current_window_start)
-                                    & (label_ranges["moment"] < current_window_end)]
+    # One ExitStack rather than nested `with`: a Parquet file whose footer was
+    # never written is unreadable, so an unclosed writer loses the whole file
+    # and not only the window that raised.
+    with ExitStack() as handles:
+        frames_file = handles.enter_context(open(target / "frames.bin", "wb"))
+        segments_writer = handles.enter_context(
+            pq.ParquetWriter(target / "segments.parquet", SEGMENTS_SCHEMA)
+        )
+        rows_writer = handles.enter_context(
+            pq.ParquetWriter(target / "rows.parquet", ROWS_SCHEMA)
+        )
+        # Rows are buffered across windows; segments are not. One row group per
+        # window would leave ~8,300 tiny groups, while segments are few enough
+        # that writing them per window costs nothing and makes a crashed build
+        # resumable -- without them, frames.bin is audio nothing can interpret.
+        pending: list["pd.DataFrame"] = []
+        pending_rows = 0
+        # Unique across the whole build, not per window, so a segment_id in
+        # rows.parquet identifies one run in segments.parquet.
+        next_segment_id = 0
 
-            new_labels = pd.concat([near_n, random_n, aircraft_n, positive], ignore_index=True, sort=False)
-            new_labels.reset_index(drop=True, inplace=True)
-            new_labels.sort_values(by=["moment"], inplace=True)
+        for station in stations:
+            span = timedelta(hours=spec.chunk_hours)
+            for current_window in _iter_window(start, end, span):
+                #here we make the creation of all the dataset from taking positive labels and their associated negatives
+                current_window_start = current_window
+                current_window_end = min(current_window + span, end)
+                #label the flights and find the required random negatives.
+                label_ranges = _label_range(flight, zone_id=zone_id, station=station, start=current_window_start, end=current_window_end, spec=spec)
 
-            weather = meteo.load(scope=zone_id, start=current_window_start - timedelta(seconds=spec.weather_max_age_seconds),
-                                 end=current_window_end)
+                #exclude columns that are negative next to the positive ones to avoid the model forcing to learn a helicopter that is just 5m away which is still audible
+                #now find corresponding negative labels in the three categories near/aircraft/random
+                near_n, random_n, aircraft_n = _select_negative_rows_while_excluding_too_close_to_positives(label_ranges,
+                                                                                                      spec=spec,
+                                                                                                      start_interval=current_window_start,
+                                                                                                      end_interval_datetime=current_window_end)
+                positive = label_ranges[label_ranges["present"]
+                                        & (label_ranges["moment"] >= current_window_start)
+                                        & (label_ranges["moment"] < current_window_end)]
 
-            # then save the weather needed for the dataset in each label point
-            with_weather = _attach_weather(new_labels, weather, station=station, spec=spec)
+                # Stamp the pool each row came from while they are still
+                # separate -- after the concat it cannot be recovered, since
+                # `negative_status` records the band and not the pool.
+                new_labels = pd.concat([near_n.assign(source="near"),
+                                        random_n.assign(source="random"),
+                                        aircraft_n.assign(source="aircraft"),
+                                        positive.assign(source="positive")],
+                                       ignore_index=True, sort=False)
+                new_labels.reset_index(drop=True, inplace=True)
+                new_labels.sort_values(by=["moment"], inplace=True)
+
+                weather = meteo.load(scope=zone_id, start=current_window_start - timedelta(seconds=spec.weather_max_age_seconds),
+                                     end=current_window_end)
+
+                # then save the weather needed for the dataset in each label point
+                with_weather = _attach_weather(new_labels, weather, station=station, spec=spec)
+
+                #then find the sonic spans that we need to save for this dataset
+                spans = _sonic_spans(with_weather, spec=spec)
+
+                # Audio before the rows that point into it. A row may only be
+                # written once its frames are on disk and their position known;
+                # the other order leaves rows referring to audio a crash never
+                # wrote, and nothing in the file says which ones.
+                written = _write_sonic(
+                    sonic,
+                    station,
+                    spans,
+                    frames_file,
+                    first_segment_id=next_segment_id,
+                    fetch=fetch_sonic,
+                )
+                next_segment_id += len(written)
+                if written:
+                    segments_writer.write_table(
+                        pa.Table.from_pandas(
+                            pd.DataFrame(written),
+                            schema=SEGMENTS_SCHEMA,
+                            preserve_index=False,
+                        )
+                    )
+
+                # An NA position means the audio never arrived, or that the
+                # row's history would cross a segment boundary. Dropping those
+                # here is exactly what lets training slice with no bounds
+                # check: every row in the file has its full t seconds.
+                placed = _place_rows_in_segments(with_weather, written, spec)
+                placed = placed.dropna(subset=["position"])
+                if placed.empty:
+                    continue
+                # The split key. A date and not a timestamp: folds are whole
+                # days, so a helicopter's pass and the negatives that share its
+                # ambient scene cannot land on opposite sides of a split.
+                placed["group_day"] = placed["moment"].dt.date
+
+                # `types` and `icao24` arrive as frozensets, which Parquet has
+                # no type for.
+                pending.append(_writable(placed))
+                pending_rows += len(placed)
+                if pending_rows >= ROW_GROUP_ROWS:
+                    rows_writer.write_table(
+                        pa.Table.from_pandas(
+                            pd.concat(pending, ignore_index=True),
+                            schema=ROWS_SCHEMA,
+                            preserve_index=False,
+                        )
+                    )
+                    pending, pending_rows = [], 0
+
+        # The buffer rarely lands on a boundary, so without this flush the tail
+        # is dropped -- and the file would still open and read cleanly, which is
+        # the kind of loss nothing surfaces.
+        if pending:
+            rows_writer.write_table(
+                pa.Table.from_pandas(
+                    pd.concat(pending, ignore_index=True),
+                    schema=ROWS_SCHEMA,
+                    preserve_index=False,
+                )
+            )
+
+    # Described from the files as written, not from what the loop believed it
+    # wrote, so the manifest cannot disagree with the dataset it describes.
+    rows_written = pq.read_table(target / "rows.parquet").to_pandas()
+    segments_written = pq.read_table(target / "segments.parquet").to_pandas()
+    n_frames = int(segments_written["n_frames"].sum()) if len(segments_written) else 0
+
+    manifest = _manifest(
+        name=name,
+        zone_id=zone_id,
+        station_names=list(station_names),
+        start=start,
+        end=end,
+        spec=spec,
+        rows=rows_written,
+        n_frames=n_frames,
+        segments=segments_written,
+        fetch_sonic=fetch_sonic,
+    )
+    (target / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    log.info(
+        "built %s: %d rows (%d positive), %d segments, %d frames, %.2f GB audio",
+        name,
+        len(rows_written),
+        int(rows_written["present"].sum()) if len(rows_written) else 0,
+        len(segments_written),
+        n_frames,
+        n_frames * VALUES_PER_FRAME * 2 / 1e9,
+    )
+    return manifest
 
 
-            #then find the sonic span that we need to save for this dataset
 
 def _select_negative_rows_while_excluding_too_close_to_positives(labels: "pd.DataFrame",
                                                                  spec: DatasetSpec,
@@ -446,17 +675,35 @@ def _label_range(
 
     moments = seconds_between(start - M, end + M, spec.stride)
 
-    flights = flight.load(zone_id, moments[0] - lookback, moments[-1])
+    # Keep the range asked for: it is the coverage, and the frames themselves
+    # cannot report it. `_as_targets` filters to rotorcraft, which drops most
+    # rows and all of them on a quiet night.
+    loaded_from, loaded_to = moments[0] - lookback, moments[-1]
+    flights = flight.load(zone_id, loaded_from, loaded_to)
 
     labels = label_moments(
-        moments, flights=_as_targets(flights, label), station=station, spec=label
+        moments,
+        flights=_as_targets(flights, label),
+        station=station,
+        spec=label,
+        covered_from=loaded_from,
+        covered_to=loaded_to,
     )
 
     any_aircraft = label_moments(
         moments,
         flights=flights,
         station=station,
-        spec=replace(label, categories=None, types=None),
+        # `assume_ground_altitude` here and never for the positives. This pass
+        # feeds `other_aircraft` only, and treating an unknown altitude as zero
+        # makes the slant range equal the horizontal one -- a lower bound on
+        # the true distance, so the aircraft is more readily judged inside the
+        # ball. That errs toward marking a moment `other_aircraft`, which keeps
+        # it out of the random pool. The same assumption on the positive pass
+        # would instead invent helicopters overhead.
+        spec=replace(label, categories=None, types=None, assume_ground_altitude=True),
+        covered_from=loaded_from,
+        covered_to=loaded_to,
     )
     labels["other_aircraft"] = (
             any_aircraft["present"].to_numpy() & ~labels["present"].to_numpy()
@@ -530,7 +777,12 @@ def _attach_weather(
         grid.sort_values("date_time")
         .drop_duplicates("date_time", keep="last")
         .loc[:, ["date_time", *WEATHER_COLUMNS]]
+        .copy()
     )
+    # Both keys to the same tz object. Postgres hands back `Etc/UTC` and the
+    # labels carry pandas' `UTC`; they are the same instant but `merge_asof`
+    # compares the dtypes and refuses the join.
+    grid["date_time"] = pd.to_datetime(grid["date_time"], utc=True)
 
     joined = pd.merge_asof(
         out[["moment"]].reset_index(drop=True),
@@ -615,26 +867,208 @@ def _pick_negatives_within_group_by_stratum(
 
 def _sonic_spans(
     rows: "pd.DataFrame", spec: DatasetSpec
-) -> dict[str, list[tuple[datetime, datetime]]]:
+) -> list[tuple[datetime, datetime]]:
     """Audio needed for the chosen moments: the union of [n - t + 1, n + 1)."""
     history = timedelta(seconds=spec.label.history_seconds - 1)
     spans: dict[str, list[tuple[datetime, datetime]]] = {}
-    for station, block in rows.groupby("station", sort=True):
-        intervals = sorted(
-            (moment.to_pydatetime() - history, moment.to_pydatetime() + timedelta(seconds=1))
-            for moment in block["moment"]
-        )
-        merged: list[tuple[datetime, datetime]] = []
-        for low, high in intervals:
-            if merged and low <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(merged[-1][1], high))
-            else:
-                merged.append((low, high))
-        spans[station] = merged
-    return spans
+    intervals = sorted(
+        (moment.to_pydatetime() - history, moment.to_pydatetime() + timedelta(seconds=1))
+        for moment in rows["moment"]
+    )
+    merged: list[tuple[datetime, datetime]] = []
+    for low, high in intervals:
+        if merged and low <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], high))
+        else:
+            merged.append((low, high))
+    return merged
 
 
 # -------------------------------------------------------------------- writing
+
+
+def _write_sonic(
+    sonic: "SonicLoader",
+    station: Station,
+    spans: Sequence[tuple[datetime, datetime]],
+    frames_file: Any,
+    first_segment_id: int,
+    fetch: bool,
+) -> list[dict[str, Any]]:
+    """Append each span's audio to `frames_file`, a segment per contiguous run.
+
+    Returns the segment rows written, shaped for `SEGMENTS_SCHEMA`. The
+    position of each run is read back from the file rather than counted, so
+    the two can never disagree: a drifted counter would hand a row somebody
+    else's audio, and nothing downstream could detect it.
+
+    Runs are cut where the **returned** timestamps stop being one second
+    apart, never where the requested span ends. Inside a segment row k is
+    exactly `start_time + k` seconds, and that is the whole basis of
+    `position = segment.position + (moment - segment.start_time)`. Trusting
+    the request instead would, on a single missing second, shift every later
+    frame of the hour against its label -- silently, since the audio still
+    looks like audio.
+
+    A frame the loader returns with any series missing is dropped. It cannot
+    be assembled into VALUES_PER_FRAME values, and padding the hole with
+    zeros would read as silence in that band; dropping splits the run, and
+    the history guard then refuses to slice across it.
+    """
+    import pandas as pd
+
+    frame_bytes = VALUES_PER_FRAME * 2
+    segments: list[dict[str, Any]] = []
+
+    for span_start, span_end in spans:
+        source = sonic.load if fetch else sonic.read
+        frame = source(station.name, span_start, span_end)
+        if frame.empty:
+            log.warning(
+                "%s %s..%s: no audio returned", station.name, span_start, span_end
+            )
+            continue
+        returned = len(frame)
+        absent = [series for series in SERIES if frame[series].isna().all()]
+        frame = (
+            frame.dropna(subset=list(SERIES))
+            # A duplicate start_time would diff to zero and be read as a gap.
+            # The manifest already excludes superseded hours, so this is a
+            # belt-and-braces guard rather than an expected case.
+            .drop_duplicates(subset="start_time")
+            .sort_values("start_time")
+        )
+        # Say so. Dropping an unassemblable frame is right, but silence here is
+        # what let a build download for 42 days, report success per window, and
+        # leave frames.bin at zero bytes: before 2025-08-07 only the three `lf`
+        # series exist, so every frame of those months fails this filter.
+        if frame.empty:
+            log.warning(
+                "%s %s..%s: all %d frames unusable%s",
+                station.name,
+                span_start,
+                span_end,
+                returned,
+                f"; absent for the whole span: {', '.join(absent)}" if absent else "",
+            )
+            continue
+        if returned - len(frame) > returned // 10:
+            log.warning(
+                "%s %s..%s: kept %d of %d frames%s",
+                station.name,
+                span_start,
+                span_end,
+                len(frame),
+                returned,
+                f"; absent: {', '.join(absent)}" if absent else "",
+            )
+
+        # One conversion per series rather than per frame: ~6x fewer Python
+        # round trips, and it raises rather than padding if a series comes
+        # back at an unexpected width.
+        values = np.hstack(
+            [np.asarray(frame[series].tolist(), dtype="int64") for series in SERIES]
+        )
+        if values.shape[1] != VALUES_PER_FRAME:
+            raise ValueError(
+                f"{station.name} {span_start:%Y-%m-%dT%H:%M:%SZ}: assembled "
+                f"{values.shape[1]} values per frame, expected {VALUES_PER_FRAME}; "
+                f"the series widths have changed and VALUES_PER_FRAME with them"
+            )
+        _check_int16(values)
+        values = values.astype("int16")
+
+        stamps = frame["start_time"].to_numpy()
+        steps = np.diff(stamps).astype("timedelta64[s]").astype("int64")
+        for run in np.split(np.arange(len(frame)), np.flatnonzero(steps != 1) + 1):
+            position = frames_file.tell() // frame_bytes
+            frames_file.write(values[run].tobytes())
+            segments.append(
+                {
+                    "segment_id": first_segment_id + len(segments),
+                    "station": station.name,
+                    "start_time": pd.Timestamp(stamps[run[0]]),
+                    # inclusive: the last frame's own second, not one past it
+                    "end_time": pd.Timestamp(stamps[run[-1]]),
+                    "n_frames": len(run),
+                    "position": position,
+                }
+            )
+
+    return segments
+
+
+def _place_rows_in_segments(
+    rows: "pd.DataFrame",
+    segments: Sequence[Mapping[str, Any]],
+    spec: DatasetSpec,
+) -> "pd.DataFrame":
+    """Add `segment_id` and `position`, left NA where the audio is not there.
+
+    Each segment is the closed interval [start_time, end_time], so placing a
+    row is just finding the interval that contains its moment -- one
+    `IntervalIndex.get_indexer` call, which answers -1 for a moment in a gap
+    between segments.
+
+    A row also needs its whole history inside that same interval, which is
+    `moment - (t - 1) >= start_time`. Without that test
+    `frames[p - t + 1 : p + 1]` reaches past the segment's first frame and
+    splices in whatever run precedes it in the file -- possibly hours or a
+    different day away. The slice would still have the right shape and still
+    look like audio, so nothing downstream could catch it.
+
+    Rows failing either test keep NA, for the caller to drop. They are rare by
+    construction: spans are cut as [n - t + 1, n + 1), so the earliest moment
+    of a span sits at exactly offset t - 1 and passes. What fails is a span
+    the API split by dropping a second.
+    """
+    import pandas as pd
+
+    out = rows.copy()
+    out["segment_id"] = pd.array([pd.NA] * len(out), dtype="Int32")
+    out["position"] = pd.array([pd.NA] * len(out), dtype="Int64")
+    if out.empty or not segments:
+        return out
+
+    frame = pd.DataFrame(list(segments)).sort_values("start_time")
+    # One station only: two stations' segments interleave in time, and a row
+    # could then be placed against the other station's audio.
+    stations = set(frame["station"]) | set(rows["station"].unique())
+    if len(stations) > 1:
+        raise ValueError(
+            f"_place_rows_in_segments takes one station at a time, got {sorted(stations)}"
+        )
+
+    # `dtype=` is not decoration: `.to_numpy()` on a tz-aware column returns
+    # dtype=object, an array of Timestamp. The arithmetic below then runs as a
+    # Python loop per row, and subtracting a datetime64 from it raises outright.
+    starts = frame["start_time"].to_numpy(dtype="datetime64[ns]")
+    moments = pd.DatetimeIndex(out["moment"]).to_numpy(dtype="datetime64[ns]")
+
+    intervals = pd.IntervalIndex.from_arrays(
+        frame["start_time"], frame["end_time"], closed="both"
+    )
+    which = intervals.get_indexer(out["moment"])  # row number in `frame`, or -1
+
+    # Two steps, because -1 is a legal numpy index meaning "the last element".
+    # As one expression, `starts[which]` would test a gap row against the final
+    # segment and could pass it, giving the row audio from another hour.
+    history_start = moments - np.timedelta64(spec.label.history_seconds - 1, "s")
+    found = which >= 0
+    keep = found.copy()
+    keep[found] = history_start[found] >= starts[which[found]]
+
+    # Where the row's own frame sits: the first frame of its segment, plus the
+    # number of seconds the moment falls into that segment.
+    chosen = which[keep]
+    into_segment = (
+        (moments[keep] - starts[chosen]).astype("timedelta64[s]").astype("int64")
+    )
+    # numpy on the right of `.loc`, never a Series: pandas aligns a Series on
+    # its index rather than by position, and would write NA throughout.
+    out.loc[keep, "segment_id"] = frame["segment_id"].to_numpy()[chosen]
+    out.loc[keep, "position"] = frame["position"].to_numpy()[chosen] + into_segment
+    return out
 
 
 def _check_int16(frames: Any) -> None:
@@ -665,7 +1099,7 @@ def _manifest(
     end: datetime,
     spec: DatasetSpec,
     rows: "pd.DataFrame",
-    frames: Any,
+    n_frames: int,
     segments: "pd.DataFrame",
     fetch_sonic: bool,
 ) -> dict[str, Any]:
@@ -694,17 +1128,19 @@ def _manifest(
             "negative_mix": dict(spec.negative_mix),
             "guard_seconds": spec.guard_seconds,
             "near_seconds": spec.near_seconds,
-            "stratify_by_hour": spec.stratify_by_hour,
+            "negative_block_seconds": spec.negative_block_seconds,
+            "weather_max_age_seconds": spec.weather_max_age_seconds,
+            "chunk_hours": spec.chunk_hours,
             "seed": spec.seed,
             "fetch_sonic": fetch_sonic,
         },
         "frames": {
-            "path": "frames.npy",
-            "shape": list(frames.shape),
+            "path": "frames.bin",
+            "shape": [int(n_frames), VALUES_PER_FRAME],
             "dtype": "int16",
             "values_per_frame": VALUES_PER_FRAME,
             "series_order": list(SERIES),
-            "bytes": int(frames.nbytes),
+            "bytes": int(n_frames) * VALUES_PER_FRAME * 2,
         },
         "counts": {
             "rows": int(len(rows)),

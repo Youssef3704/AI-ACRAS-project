@@ -24,6 +24,20 @@ from pathlib import Path
 #: cheap no-ops rather than a boundary to get exactly right.
 DATA_START = datetime(2025, 6, 15, tzinfo=timezone.utc)
 
+#: Earliest moment all six sonic series exist. Before this only the three `lf`
+#: series were recorded, so a frame cannot be assembled at its full width and
+#: every second of those two months is unusable for a six-series dataset.
+#:
+#: Probed per station on 2026-12-06 with one-minute windows: 2025-08-02, -04
+#: and -06 return 3/6 series, and 2025-08-07 onward returns 6/6, identically on
+#: ACRAS2-8 and ACRAS1-8 -- one rollout to both on the same day. Spot checks at
+#: 2025-09-15, 2025-12-15, 2026-04-15, 2026-08-15 and 2026-12-01 are all 6/6.
+#:
+#: This matters more than the 7 weeks it costs: the main-rotor blade-passage
+#: fundamental (~20 Hz for a 4-blade rotor at ~5 Hz) sits inside vlfSpectrogram's
+#: 0-40 Hz, while lfSpectrogram starts at 40 Hz and sees only its harmonics.
+SONIC_FULL_START = datetime(2025, 8, 7, tzinfo=timezone.utc)
+
 
 def day(year: int, month: int, number: int) -> datetime:
     """A UTC midnight, for the ranges these loaders take."""
