@@ -5,9 +5,11 @@ import pandas as pd
 
 from acras.config import NORMALIZATION_CHUNK_SIZE
 from acras.dataset_preparation import VALUES_PER_FRAME
-from acras.dataset_preparation.dataset import SERIES_COLUMNS
+from acras.dataset_preparation.dataset import (
+    NORMALIZED_WEATHER_COLUMNS,
+    SERIES_COLUMNS,
+)
 from acras.extractors.sonic import SERIES
-from acras.dataset_preparation.dataset import WEATHER_COLUMNS
 from acras.training.dataset import read_manifest, open_frames
 
 #: npz, not json: it stores float64 exactly, where a text format round-trips
@@ -19,12 +21,13 @@ NORMALIZATION_FILE = "normalization.npz"
 #: scaled by its own distribution leaks that distribution into the inputs.
 APPLIED_SET = "train"
 
-#: Weather features that get standardised, in `WEATHER_COLUMNS` order, because
-#: this list is consumed positionally alongside the stored vectors -- the
-#: alphabetical order a `difference()` returns would silently transpose them.
-#: `weather_code` is out: a WMO code is nominal, so a z-score on it means
-#: nothing, and it wants a one-hot. `weather_age_s` was never a feature.
-NORMALIZED_WEATHER_COLUMNS = tuple(c for c in WEATHER_COLUMNS if c != "weather_code")
+#: Re-exported so `scripts/prepare_training.py` and anything else that already
+#: imports it from here keeps working. The definition lives in
+#: `dataset_preparation` because `AcrasWindows` builds the weather tensor from
+#: the same list, and the two must not be able to disagree: `weather_code` is
+#: dropped from the *middle* of `WEATHER_COLUMNS`, so a mismatch would slide
+#: `is_day` onto another column's statistics rather than merely lose a column.
+__all__ = ["NORMALIZATION_FILE", "APPLIED_SET", "NORMALIZED_WEATHER_COLUMNS", "normalize"]
 
 
 def normalize(train: "pd.DataFrame", val: "pd.DataFrame", test: "pd.DataFrame",

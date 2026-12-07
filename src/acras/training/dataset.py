@@ -30,7 +30,36 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from ..dataset_preparation.dataset import SERIES_WIDTHS, VALUES_PER_FRAME, WEATHER_COLUMNS
+from ..dataset_preparation.dataset import (
+    NEGATIVE_SOURCES,
+    NORMALIZED_WEATHER_COLUMNS,
+    QUIET_SOURCE,
+    SERIES_COLUMNS,
+    SERIES_WIDTHS,
+    VALUES_PER_FRAME,
+)
+
+#: The pools a row can be drawn from, in the order `AcrasWindows.source` codes
+#: them. `positive` first so the negatives keep the order they are mixed in.
+ROW_SOURCES = ("positive", *NEGATIVE_SOURCES, QUIET_SOURCE)
+
+#: Series the model consumes **for ACRAS2-8 only**. Named for the station on
+#: purpose: `vlfAzimuth` and `vlfElevation` come back identically zero from this
+#: station -- an upstream sensor fault, confirmed against a live API call and
+#: against all 18,867 stored files per series -- while **ACRAS1-8 returns real
+#: values for both**. So this is not a property of the data model, and a second
+#: station must not silently inherit it.
+#:
+#: They also happen to be the *last* 225 columns of a frame, so dropping them is
+#: a contiguous truncation rather than a gather.
+LIVE_SERIES_ACRAS2 = tuple(
+    name for name in SERIES_COLUMNS if name not in ("vlfAzimuth", "vlfElevation")
+)
+
+#: Frame width the model sees for ACRAS2-8, after that truncation: 1226 of 1451.
+LIVE_VALUES_PER_FRAME_ACRAS2 = max(
+    SERIES_COLUMNS[name].stop for name in LIVE_SERIES_ACRAS2
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import pandas as pd
@@ -66,9 +95,17 @@ class AcrasWindows(Dataset):
     Returns, per item:
 
         x                (t, 1451) int16   the window, unscaled
-        weather          (14,)     float32 may contain NaN
+        weather          (13,)     float32 may contain NaN
         weather_missing  ()        float32 1.0 if any weather value was NaN
         y                ()        float32 the label, `present`
+
+    Also carried, but **not** returned per item, for evaluation only: `source`
+    (the pool each row came from, as codes into `ROW_SOURCES`) and
+    `min_range_m`. A single pooled score hides whether it is carried by easy
+    negatives -- `near` negatives sit 0.4 dB from random ambient while
+    `aircraft` negatives are 12 dB louder -- so the eval loop needs to break
+    results down by pool and by range. They stay off `__getitem__` because
+    nothing in `forward` may see them.
 
     `x` stays **int16**. Casting to float32 here would double everything the
     loader queues, pins and pushes over PCIe for no gain: the cast and the
@@ -97,7 +134,7 @@ class AcrasWindows(Dataset):
         if self.t < 1:
             raise ValueError(f"history_seconds must be at least 1, got {history_seconds}")
 
-        self.n_frames = self._frame_count(root, n_frames)
+        self.n_frames = self.frame_count(root, n_frames)
 
         # Plain numpy arrays, never the DataFrame: with num_workers > 0 the
         # workers are forked, and Python refcounting writes to the header of
@@ -109,9 +146,36 @@ class AcrasWindows(Dataset):
             raise KeyError(f"rows is missing {missing}; got {sorted(rows.columns)}")
         self.position = np.ascontiguousarray(rows["position"].to_numpy(dtype="int64"))
         self.target = np.ascontiguousarray(rows["present"].to_numpy(dtype="float32"))
-        weather = rows.reindex(columns=list(WEATHER_COLUMNS)).to_numpy(dtype="float32")
+        # NORMALIZED_WEATHER_COLUMNS, not WEATHER_COLUMNS: `weather_code` is a
+        # nominal WMO code and is excluded from the features, and it sits in the
+        # *middle* of the order -- taking all 14 here would slide `is_day` onto
+        # `weather_code`'s statistics when the normaliser's 13-vector is applied.
+        weather = rows.reindex(
+            columns=list(NORMALIZED_WEATHER_COLUMNS)
+        ).to_numpy(dtype="float32")
         self.weather = np.ascontiguousarray(weather)
         self.weather_missing = np.isnan(self.weather).any(axis=1).astype("float32")
+
+        # Evaluation metadata. Codes rather than strings for the same reason the
+        # rest of this is arrays: a column of Python strings is copied into every
+        # forked worker page by page. -1 means the column was absent, so a
+        # hand-built frame still works; the eval loop reports "unknown" for it.
+        if "source" in rows.columns:
+            codes = {name: index for index, name in enumerate(ROW_SOURCES)}
+            source = rows["source"].map(codes).fillna(-1).to_numpy(dtype="int8")
+        else:
+            source = np.full(len(rows), -1, dtype="int8")
+        self.source = np.ascontiguousarray(source)
+
+        # How close the nearest target came during the label window; NaN on a
+        # negative, which had nothing in the ball. Recall at 1 km and recall at
+        # 5 km are different problems -- the lf band is +24 dB inside 1.5 km and
+        # +6 dB beyond it -- so one pooled number averages two regimes.
+        if "min_range_m" in rows.columns:
+            min_range = rows["min_range_m"].to_numpy(dtype="float32")
+        else:
+            min_range = np.full(len(rows), np.nan, dtype="float32")
+        self.min_range_m = np.ascontiguousarray(min_range)
 
         if len(self.position):
             # Checked once over the whole index instead of per item. The builder
