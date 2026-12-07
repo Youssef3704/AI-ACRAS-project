@@ -90,8 +90,6 @@ def make_day_split(
     first = min(max(first, 1), len(days) - 2)
     second = min(max(second, first + 1), len(days) - 1)
 
-    dates_to_embargo = _dates_to_embargo(days[:first], embargo_days)
-
     train_days, val_days, test_days = days[:first], days[first:second], days[second:]
 
     blocked = {(date.fromisoformat(d) + timedelta(days=k)).isoformat()
@@ -103,19 +101,6 @@ def make_day_split(
         "val": sorted(d for d in val_days),
         "test": sorted(d for d in test_days),
     }
-
-
-def _dates_to_embargo(training_set_days: list[str], embargo_days: int) -> list[str]:
-    """The days immediately after the training block, which must not be evaluated on.
-
-    Date arithmetic rather than list positions: the station has outage days that
-    are absent from the dataset entirely, so the next *entry* in the list can be
-    several calendar days away and need no embargo at all.
-    """
-    if embargo_days <= 0 or not training_set_days:
-        return []
-    last = date.fromisoformat(max(training_set_days))  # max, not [-1]: shuffled days are unsorted
-    return [(last + timedelta(days=i)).isoformat() for i in range(1, embargo_days + 1)]
 
 
 

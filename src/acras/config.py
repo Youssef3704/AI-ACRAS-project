@@ -39,6 +39,9 @@ DATA_START = datetime(2025, 6, 15, tzinfo=timezone.utc)
 SONIC_FULL_START = datetime(2025, 8, 7, tzinfo=timezone.utc)
 
 
+NORMALIZATION_CHUNK_SIZE = 20_000
+
+
 def day(year: int, month: int, number: int) -> datetime:
     """A UTC midnight, for the ranges these loaders take."""
     return datetime(year, month, number, tzinfo=timezone.utc)

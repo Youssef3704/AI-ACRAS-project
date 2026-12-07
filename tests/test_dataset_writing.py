@@ -398,6 +398,36 @@ def test_writable_turns_frozensets_into_lists():
     assert out["icao24"].iloc[0] == []
 
 
+def test_a_row_with_two_types_survives_the_parquet_round_trip(tmp_path):
+    """A list<string> cell comes back from parquet as a numpy array, and
+    `bool(array)` raises on two or more entries. Both `_writable` and
+    `_manifest` used truthiness on these cells, so a single moment with two
+    rotorcraft in the ball killed the build after all the audio was written --
+    150 rows out of 638,343 on the first full range, and none at all in a
+    one-day trial."""
+    rows = _writable(
+        quiet_rows(2).assign(types=[frozenset({"EC45", "AS50"}), frozenset()],
+                             icao24=[frozenset({"abc123", "def456"}), frozenset()])
+    )
+    with pq.ParquetWriter(tmp_path / "rows.parquet", ROWS_SCHEMA) as writer:
+        writer.write_table(pa.Table.from_pandas(rows, schema=ROWS_SCHEMA,
+                                                preserve_index=False))
+    back = pq.read_table(tmp_path / "rows.parquet").to_pandas()
+    assert isinstance(back["types"].iloc[0], np.ndarray), "the trap only exists after a round trip"
+
+    # _writable must be idempotent over round-tripped cells, not just frozensets.
+    assert list(_writable(back)["types"].iloc[0]) == ["AS50", "EC45"]
+    assert list(_writable(back)["types"].iloc[1]) == []
+
+    counted: dict[str, int] = {}
+    for value in back["types"]:
+        if value is None:
+            continue
+        for code in value:
+            counted[code] = counted.get(code, 0) + 1
+    assert counted == {"AS50": 1, "EC45": 1}
+
+
 def test_segments_schema_round_trips(tmp_path):
     frame = pd.DataFrame(SEGMENTS)
     table = pa.Table.from_pandas(frame, schema=SEGMENTS_SCHEMA, preserve_index=False)

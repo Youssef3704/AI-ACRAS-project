@@ -137,7 +137,7 @@ class AcrasWindows(Dataset):
         self.frames: np.memmap | None = None
 
     @staticmethod
-    def _frame_count(root: Path, n_frames: int | None) -> int:
+    def frame_count(root: Path, n_frames: int | None) -> int:
         """Frames in frames.bin, cross-checked against the manifest.
 
         A truncated transfer is the quiet failure this exists to catch: 5 GB
@@ -198,3 +198,13 @@ def split_series(x: torch.Tensor) -> tuple[torch.Tensor, ...]:
     `SERIES_WIDTHS`, and the manifest records the series order they belong to.
     """
     return torch.split(x, list(SERIES_WIDTHS), dim=-1)
+
+def open_frames(root: Path | str, n_frames: int | None = None) -> np.memmap:
+    """The audio stream, read-only. Allocates nothing: pages fault in on access."""
+    root = Path(root)
+    return np.memmap(
+        root / "frames.bin",
+        dtype="int16",
+        mode="r",
+        shape=(AcrasWindows.frame_count(root, n_frames), VALUES_PER_FRAME),
+    )

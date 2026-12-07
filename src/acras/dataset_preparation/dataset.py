@@ -32,6 +32,7 @@ import logging
 import subprocess
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+from itertools import accumulate
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence, Iterator
@@ -67,6 +68,25 @@ SERIES_WIDTHS = (801, 180, 45, 200, 180, 45)
 
 #: Values per sonic frame, across the six series. The row width of frames.bin.
 VALUES_PER_FRAME = sum(SERIES_WIDTHS)  # 1451
+
+#: Where each series sits in a frame, as a half-open column range keyed by name:
+#: `frame[..., SERIES_COLUMNS["vlfAzimuth"]]`. The ints are on `.start`/`.stop`
+#: for a manifest or a stats artifact.
+#:
+#: Derived from `SERIES_WIDTHS` rather than written out. A width change shifts
+#: every series after it, and a stale literal here would hand a caller its
+#: neighbour's data -- a wrong frequency axis, with nothing raising anywhere.
+#:
+#: The order is `SERIES` order, which is also the layout written to disk:
+#:     lfSpectrogram   0:801     lfAzimuth    801:981     lfElevation   981:1026
+#:     vlfSpectrogram  1026:1226 vlfAzimuth  1226:1406    vlfElevation 1406:1451
+#: Note that `vlfAzimuth` and `vlfElevation` are the final 225 columns, so
+#: dropping them (they are identically zero for ACRAS2-8) is a contiguous
+#: truncation at 1226 rather than a gather.
+SERIES_COLUMNS = {
+    name: slice(stop - width, stop)
+    for name, width, stop in zip(SERIES, SERIES_WIDTHS, accumulate(SERIES_WIDTHS))
+}
 
 #: Generated weather columns to carry into the dataset. `content` (raw jsonb) and
 #: the HTTP bookkeeping are left behind.
@@ -574,8 +594,6 @@ def build_detection_dataset(
         )
     log.info("%s: verified -- every row's history lies inside its own segment", name)
     return manifest
-
-
 
 def _select_negative_rows_while_excluding_too_close_to_positives(labels: "pd.DataFrame",
                                                                  spec: DatasetSpec,
@@ -1110,7 +1128,12 @@ def _writable(rows: "pd.DataFrame") -> "pd.DataFrame":
     out = rows.copy()
     for column in ("types", "icao24"):
         if column in out.columns:
-            out[column] = out[column].map(lambda value: sorted(value) if value else [])
+            # `is not None` rather than truthiness, for the same reason as in
+            # `_manifest`: these cells hold frozensets on the way out but numpy
+            # arrays on the way back in, and bool(array) raises on two entries.
+            out[column] = out[column].map(
+                lambda value: sorted(value) if value is not None else []
+            )
     return out
 
 
@@ -1131,7 +1154,13 @@ def _manifest(
     types: dict[str, int] = {}
     if "types" in rows.columns:
         for value in rows["types"]:
-            for code in value or ():
+            # `is not None`, never truthiness: a parquet list<string> column
+            # round-trips as a numpy array per cell, and bool(array) raises as
+            # soon as a cell holds two codes -- a moment with two rotorcraft
+            # types in the ball at once, which only shows up over a long range.
+            if value is None:
+                continue
+            for code in value:
                 types[code] = types.get(code, 0) + 1
     return {
         "name": name,
