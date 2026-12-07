@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from .dataset import (
     NEGATIVE_SOURCES,
+    NORMALIZED_WEATHER_COLUMNS,
+    QUIET_SOURCE,
     SERIES_COLUMNS,
     SERIES_WIDTHS,
     VALUES_PER_FRAME,
@@ -40,6 +42,8 @@ __all__ = [
     "LABEL_COLUMNS",
     "METRES_PER_DEGREE",
     "NEGATIVE_SOURCES",
+    "NORMALIZED_WEATHER_COLUMNS",
+    "QUIET_SOURCE",
     "ROTORCRAFT_CATEGORY",
     "ROTORCRAFT_TYPES",
     "SERIES_COLUMNS",

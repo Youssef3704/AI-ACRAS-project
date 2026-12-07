@@ -107,10 +107,31 @@ WEATHER_COLUMNS = (
     "is_day",
 )
 
+#: The weather columns that are model *features*, in the order the model sees
+#: them. Defined here rather than in `training` so the Dataset that builds the
+#: tensor and the normaliser that scales it cannot disagree: `weather_code` is
+#: dropped from the *middle* of `WEATHER_COLUMNS`, so a width mismatch would
+#: not merely lose a column, it would slide `is_day` onto another column's
+#: statistics.
+#:
+#: `weather_code` is out because a WMO code is nominal -- 61 is not "more" than
+#: 3 -- so standardising it is meaningless; it wants a one-hot or an embedding.
+#: `weather_age_s` was never a feature: the meteo cadence is 15 minutes and the
+#: value does not move enough for its age to carry information.
+NORMALIZED_WEATHER_COLUMNS = tuple(c for c in WEATHER_COLUMNS if c != "weather_code")
+
 #: Where a negative came from. Recorded per row so the mix can be audited, and
 #: so a model can be evaluated against each kind separately -- the headline
 #: number is meaningless if it is carried by easy night-time negatives.
 NEGATIVE_SOURCES = ("near", "aircraft", "random")
+
+#: The pool quiet-day negatives come from. Deliberately *not* in
+#: `NEGATIVE_SOURCES`: that tuple is the domain of `negative_mix`, whose weights
+#: are shares of a per-positive budget, and a quiet day has no positives to take
+#: a share of. Its rows sit in the `random` band -- they are infinitely far from
+#: any positive -- so `negative_status` stays "random" and only `source` says
+#: where they came from, which is what lets them be scored separately.
+QUIET_SOURCE = "quiet"
 
 #: Rows buffered before a Parquet row group is flushed. One group per window
 #: would give ~8,300 groups of ~300 rows over the full range, which reads 8x
@@ -233,6 +254,27 @@ class DatasetSpec:
     #: trade -- 20 s still leaves ~95 independent scenes a day.
     negative_block_seconds: int = 20
 
+    #: Negatives taken from days when no target aircraft came near the station.
+    #: Such a day yields no positives, so the per-positive budget gives it
+    #: nothing and it disappears from the dataset: 151 of the 487 days in the
+    #: first build, while ~31% of real days are helicopter-free. A model that
+    #: has never seen a quiet day has never seen the commonest day in
+    #: deployment. The default is roughly the mean positives per day (357), so
+    #: the quota is the same order as a busy day's own contribution.
+    #: 0 disables the whole quiet-day pass.
+    quiet_day_negatives: int = 360
+
+    #: Length of each contiguous run of quiet-day negatives. The run *count*
+    #: follows from the quota, as it does for `negative_block_seconds`:
+    #: 360 seconds in runs of 60 is six runs, at six different times of day.
+    #:
+    #: Longer runs are cheaper per row, because every run also drags in `t`
+    #: seconds of history: one run of 360 s costs 1.17x the audio, six of 60 s
+    #: cost 1.98x, twelve of 30 s cost 2.97x (0.21 / 0.37 / 0.55 GB over 151
+    #: days). Shorter runs buy more distinct ambient scenes, which is the whole
+    #: point of these rows, so this is not a knob to minimise.
+    quiet_day_block_seconds: int = 60
+
     #: Weather older than this is written as NaN. Not a freshness filter --
     #: weather barely moves in fifteen minutes, and the cadence is fifteen
     #: minutes. Two hours only catches a real coverage hole, where the nearest
@@ -256,6 +298,10 @@ class DatasetSpec:
             raise ValueError("chunk_hours must be at least 1")
         if self.negatives_per_positive is not None and self.negatives_per_positive < 0:
             raise ValueError("negatives_per_positive must not be negative")
+        if self.quiet_day_negatives < 0:
+            raise ValueError("quiet_day_negatives must not be negative")
+        if self.quiet_day_block_seconds < 1:
+            raise ValueError("quiet_day_block_seconds must be at least 1")
         names = [name for name, _ in self.negative_mix]
         if sorted(names) != sorted(NEGATIVE_SOURCES):
             raise ValueError(f"negative_mix must name exactly {NEGATIVE_SOURCES}")
@@ -341,8 +387,20 @@ def plan_detection_dataset(
     spans: dict[str, list[tuple[datetime, datetime]]] = {}
     width = timedelta(hours=spec.chunk_hours)
     for station in targets:
+        # Planned the same way the build selects them, or the estimate understates
+        # the download by the quiet days' audio -- 35 h at six blocks of 60 s.
+        quiet_days, quiet_negatives = _select_quiet_day_negatives(
+            flight, zone_id, station, start, end, spec
+        )
+        if quiet_negatives is not None and not quiet_negatives.empty:
+            kept.append(quiet_negatives[["moment", "present", "source", "types"]])
+            spans.setdefault(station.name, []).extend(
+                _sonic_spans(quiet_negatives, spec)
+            )
         for window in _iter_window(start, end, width):
             stop = min(window + width, end)
+            if _span_is_entirely_quiet(window, stop, quiet_days):
+                continue
             labels = _label_range(flight, zone_id, station, window, stop, spec)
             if labels.empty:
                 continue
@@ -369,6 +427,10 @@ def plan_detection_dataset(
                 ignore_index=True,
                 sort=False,
             )
+            if quiet_days:
+                # Same rule as the build: a quiet day's rows come only from the
+                # pre-pass, so a straddling span must not plan them twice.
+                chosen = chosen[~chosen["moment"].dt.date.isin(quiet_days)]
             if chosen.empty:
                 continue
             kept.append(chosen[["moment", "present", "source", "types"]])
@@ -379,7 +441,7 @@ def plan_detection_dataset(
 
     rows = pd.concat(kept, ignore_index=True)
     counts = {"positive": int(rows["present"].sum())}
-    for source in NEGATIVE_SOURCES:
+    for source in (*NEGATIVE_SOURCES, QUIET_SOURCE):
         counts[f"negative_{source}"] = int((rows["source"] == source).sum())
     return DatasetPlan(rows=rows, sonic_spans=spans, counts=counts)
 
@@ -449,31 +511,79 @@ def build_detection_dataset(
 
         for station in stations:
             span = timedelta(hours=spec.chunk_hours)
+            # Before the chunk loop, because a quiet day is a property of a
+            # whole day and a chunk is an arbitrary number of hours: asking the
+            # chunk instead would read the night of every busy day as quiet.
+            quiet_days, quiet_negatives = _select_quiet_day_negatives(
+                flight, zone_id, station, start, end, spec
+            )
+            if quiet_days:
+                log.info(
+                    "%s: %d quiet day(s) of %d, %d ambient negative(s) selected",
+                    station.name,
+                    len(quiet_days),
+                    (end - start).days,
+                    0 if quiet_negatives is None else len(quiet_negatives),
+                )
             for current_window in _iter_window(start, end, span):
                 #here we make the creation of all the dataset from taking positive labels and their associated negatives
                 current_window_start = current_window
                 current_window_end = min(current_window + span, end)
-                #label the flights and find the required random negatives.
-                label_ranges = _label_range(flight, zone_id=zone_id, station=station, start=current_window_start, end=current_window_end, spec=spec)
 
-                #exclude columns that are negative next to the positive ones to avoid the model forcing to learn a helicopter that is just 5m away which is still audible
-                #now find corresponding negative labels in the three categories near/aircraft/random
-                near_n, random_n, aircraft_n = _select_negative_rows_while_excluding_too_close_to_positives(label_ranges,
-                                                                                                      spec=spec,
-                                                                                                      start_interval=current_window_start,
-                                                                                                      end_interval_datetime=current_window_end)
-                positive = label_ranges[label_ranges["present"]
-                                        & (label_ranges["moment"] >= current_window_start)
-                                        & (label_ranges["moment"] < current_window_end)]
+                quiet_here = None
+                if quiet_negatives is not None:
+                    quiet_here = quiet_negatives[
+                        (quiet_negatives["moment"] >= current_window_start)
+                        & (quiet_negatives["moment"] < current_window_end)
+                    ]
 
-                # Stamp the pool each row came from while they are still
-                # separate -- after the concat it cannot be recovered, since
-                # `negative_status` records the band and not the pool.
-                new_labels = pd.concat([near_n.assign(source="near"),
-                                        random_n.assign(source="random"),
-                                        aircraft_n.assign(source="aircraft"),
-                                        positive.assign(source="positive")],
-                                       ignore_index=True, sort=False)
+                if _span_is_entirely_quiet(current_window_start, current_window_end, quiet_days):
+                    # Nothing here to label: no positives by definition, and the
+                    # ambient rows were chosen before the loop. Skipping the
+                    # labelling is what keeps the pre-pass from doubling the
+                    # build's flight work on these days.
+                    if quiet_here is None or quiet_here.empty:
+                        continue
+                    new_labels = quiet_here.copy()
+                else:
+                    #label the flights and find the required random negatives.
+                    label_ranges = _label_range(flight, zone_id=zone_id, station=station, start=current_window_start, end=current_window_end, spec=spec)
+
+                    #exclude columns that are negative next to the positive ones to avoid the model forcing to learn a helicopter that is just 5m away which is still audible
+                    #now find corresponding negative labels in the three categories near/aircraft/random
+                    near_n, random_n, aircraft_n = _select_negative_rows_while_excluding_too_close_to_positives(label_ranges,
+                                                                                                          spec=spec,
+                                                                                                          start_interval=current_window_start,
+                                                                                                          end_interval_datetime=current_window_end)
+                    positive = label_ranges[label_ranges["present"]
+                                            & (label_ranges["moment"] >= current_window_start)
+                                            & (label_ranges["moment"] < current_window_end)]
+
+                    # Stamp the pool each row came from while they are still
+                    # separate -- after the concat it cannot be recovered, since
+                    # `negative_status` records the band and not the pool.
+                    new_labels = pd.concat([near_n.assign(source="near"),
+                                            random_n.assign(source="random"),
+                                            aircraft_n.assign(source="aircraft"),
+                                            positive.assign(source="positive")],
+                                           ignore_index=True, sort=False)
+                    if quiet_days:
+                        # A quiet day's rows come from the pre-pass and nowhere
+                        # else. Without this a span straddling midnight could
+                        # also draw that day's seconds against the neighbouring
+                        # day's budget, and emit the same second twice. The drop
+                        # happens after selection, not before: the band is a
+                        # distance measured along the rows, so removing rows
+                        # first would shorten it and over-guard the survivors.
+                        new_labels = new_labels[
+                            ~new_labels["moment"].dt.date.isin(quiet_days)
+                        ]
+                        if quiet_here is not None and not quiet_here.empty:
+                            new_labels = pd.concat(
+                                [new_labels, quiet_here], ignore_index=True, sort=False
+                            )
+                if new_labels.empty:
+                    continue
                 new_labels.reset_index(drop=True, inplace=True)
                 new_labels.sort_values(by=["moment"], inplace=True)
 
@@ -656,6 +766,97 @@ def _select_negative_rows_while_excluding_too_close_to_positives(labels: "pd.Dat
             pick(aircraft, different_aircraft_length, spec))
 
 
+
+
+def _select_quiet_day_negatives(
+    flight: "FlightLoader",
+    zone_id: str,
+    station: Station,
+    start: datetime,
+    end: datetime,
+    spec: DatasetSpec,
+) -> tuple[set, "pd.DataFrame | None"]:
+    """Ambient negatives from the days no target aircraft came near the station.
+
+    Returns the quiet days and the rows chosen on them, or `(set(), None)` when
+    the pass is disabled or nothing qualified.
+
+    **Chunked at exactly one day**, whatever `chunk_hours` says. Two reasons:
+    "was it quiet" is a question about a whole day, and a day of labels is about
+    95 MiB while the whole range is 50 GiB -- the same constraint that makes the
+    build stream. Only the sampled rows are kept, 151 x 360 = ~31 MiB, so the
+    day's labels are discarded as soon as its verdict is known.
+
+    A day counts as quiet only when the *extended* labelled frame holds no
+    positive, so a pass ten minutes into the next day disqualifies it. That is
+    the conservative direction on purpose: calling a day quiet when a helicopter
+    was in earshot would write un-heard audio as a confirmed negative, which is
+    the same error as treating un-fetched time as empty sky.
+
+    `other_aircraft` seconds are left out, so these rows are ambient rather than
+    fixed-wing -- the `aircraft` pool already exists for that, and it is drawn
+    against positives these days do not have. Filtering them leaves holes, so a
+    run can straddle one and cover two stretches of time; `_sonic_spans` merges
+    real intervals rather than row counts, so that is harmless.
+
+    The quota is taken through `_pick_negatives_within_group_by_stratum` with a
+    longer `block_seconds`, so there is no second sampler to keep in step.
+    """
+    import pandas as pd
+
+    if not spec.quiet_day_negatives:
+        return set(), None
+
+    quiet: set = set()
+    kept: list["pd.DataFrame"] = []
+    for day_start in _iter_window(start, end, timedelta(days=1)):
+        day_end = min(day_start + timedelta(days=1), end)
+        labels = _label_range(flight, zone_id, station, day_start, day_end, spec)
+        if labels.empty or labels["present"].any():
+            continue
+        inside = labels[(labels["moment"] >= day_start) & (labels["moment"] < day_end)]
+        ambient = inside[~inside["other_aircraft"].astype(bool)]
+        # Sorted for the same reason as in the negative selector: the sampler
+        # reads adjacent rows as adjacent seconds, which is what makes a run
+        # share its audio history.
+        ambient = ambient.sort_values("moment", kind="stable")
+        if ambient.empty:
+            continue
+        quiet.add(day_start.date())
+        picked = _pick_negatives_within_group_by_stratum(
+            ambient,
+            spec.quiet_day_negatives,
+            spec,
+            block_seconds=spec.quiet_day_block_seconds,
+        )
+        if not picked.empty:
+            kept.append(picked.assign(negative_status="random", source=QUIET_SOURCE))
+
+    if not kept:
+        return quiet, None
+    return quiet, pd.concat(kept, ignore_index=True, sort=False)
+
+
+def _span_is_entirely_quiet(start: datetime, end: datetime, quiet_days: set) -> bool:
+    """True when every UTC day the half-open span touches was quiet.
+
+    `chunk_hours` is arbitrary, so a span can sit inside one day, straddle two,
+    or cover several. Only when all of them are quiet can the chunk skip
+    labelling altogether -- there are no positives to find and its rows were
+    already chosen by the pre-pass. A span that straddles keeps labelling, and
+    drops the quiet days' own seconds from what it selects, so no second is
+    chosen twice.
+    """
+    if not quiet_days or end <= start:
+        return False
+    day = start.date()
+    # end is exclusive: a span ending at midnight does not touch the next day.
+    last = (end - timedelta(microseconds=1)).date()
+    while day <= last:
+        if day not in quiet_days:
+            return False
+        day += timedelta(days=1)
+    return True
 
 
 def _iter_window(start: datetime, end: datetime, span: timedelta) -> Iterator[datetime]:
@@ -851,6 +1052,7 @@ def _pick_negatives_within_group_by_stratum(
     negatives_of_that_group: "pd.DataFrame",
     negatives_needed_in_that_group: int,
     spec: DatasetSpec,
+    block_seconds: int | None = None,
 ) -> "pd.DataFrame":
     """Take the needed negatives as contiguous runs, one run per stratum.
 
@@ -871,7 +1073,11 @@ def _pick_negatives_within_group_by_stratum(
     merges real intervals, not row counts -- it just shares slightly less
     history than a clean run would.
     """
-    per_run = max(1, spec.negative_block_seconds // spec.stride)
+    # `block_seconds` overrides `spec.negative_block_seconds` for one call. The
+    # 20 s default is tuned for runs sitting beside a pass; quiet days want
+    # longer ones, because each run also drags in `t` seconds of history and
+    # short runs are then mostly overhead.
+    per_run = max(1, (block_seconds or spec.negative_block_seconds) // spec.stride)
     total = len(negatives_of_that_group)
     needed = min(int(negatives_needed_in_that_group), total)
     if needed <= 0:
@@ -1182,6 +1388,8 @@ def _manifest(
             "guard_seconds": spec.guard_seconds,
             "near_seconds": spec.near_seconds,
             "negative_block_seconds": spec.negative_block_seconds,
+            "quiet_day_negatives": spec.quiet_day_negatives,
+            "quiet_day_block_seconds": spec.quiet_day_block_seconds,
             "weather_max_age_seconds": spec.weather_max_age_seconds,
             "chunk_hours": spec.chunk_hours,
             "seed": spec.seed,
