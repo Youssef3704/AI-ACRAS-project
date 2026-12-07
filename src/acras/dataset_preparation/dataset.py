@@ -59,8 +59,14 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 log = logging.getLogger(__name__)
 
-#: Values per sonic frame, across the six series. The row width of frames.npy.
-VALUES_PER_FRAME = 1451
+#: Values per second in each series, in `SERIES` order. A frame is their
+#: concatenation, so these are also the split points for reading frames.bin
+#: back: the reader cannot recover them from the file, which is a flat int16
+#: stream, and `VALUES_PER_FRAME` alone does not say where one series ends.
+SERIES_WIDTHS = (801, 180, 45, 200, 180, 45)
+
+#: Values per sonic frame, across the six series. The row width of frames.bin.
+VALUES_PER_FRAME = sum(SERIES_WIDTHS)  # 1451
 
 #: Generated weather columns to carry into the dataset. `content` (raw jsonb) and
 #: the HTTP bookkeeping are left behind.
@@ -549,6 +555,24 @@ def build_detection_dataset(
         n_frames,
         n_frames * VALUES_PER_FRAME * 2 / 1e9,
     )
+
+    # Verify before returning, against the files rather than this loop's beliefs.
+    # Training slices `frames[position - t + 1 : position + 1]` with no bounds
+    # check, so a row whose history reaches past the start of its own segment
+    # produces audio that never existed, and nothing downstream would notice.
+    # A local import: `verify` reads this module's constants, so importing it at
+    # the top would be a cycle.
+    from .verify import check_dataset
+
+    problems = check_dataset(target)
+    if problems:
+        for problem in problems:
+            log.error("%s: %s", name, problem)
+        raise ValueError(
+            f"{name} was written to {target} but violates {len(problems)} invariant(s); "
+            f"the first is: {problems[0]}"
+        )
+    log.info("%s: verified -- every row's history lies inside its own segment", name)
     return manifest
 
 
