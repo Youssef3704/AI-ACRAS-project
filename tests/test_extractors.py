@@ -70,6 +70,46 @@ def test_weather_preserves_grid_points_raw_content_and_units(config):
         extractor.to_rows(OTHER_ZONE, payload[:1], START, END)
 
 
+def test_empty_weather_records_do_not_fail_the_window(config):
+    """A content-less reading costs its own record, never the whole window.
+
+    The route returns records with `content: null` -- a reading it was asked
+    for and did not get -- mixed in with good ones. Raising on the first of
+    them discarded the window, so 32 empty records lost 393 valid ones on
+    2026-10-05, and weather ended up absent from 48% of the first build's rows
+    and 99% of its validation split. Measured against the live API before the
+    fix: 2026-07-10 returned 200 usable records and 225 empty, and wrote none.
+    """
+    extractor = MeteoExtractor(None, None, config)
+    content = {"current": {"temperature_2m": 12.5}}
+    payload = [
+        {"id": ZONE, "zoneId": ZONE, "dateTime": START.isoformat(), "content": None},
+        {"id": ZONE, "zoneId": ZONE, "dateTime": START.isoformat(), "latitude": 1,
+         "longitude": 2, "content": content},
+        {"id": OTHER_ZONE, "zoneId": ZONE, "dateTime": START.isoformat(),
+         "success": False, "httpStatusCode": 502, "content": None},
+    ]
+    rows = extractor.to_rows(ZONE, payload, START, END)
+    assert len(rows) == 1, "the one good record must survive its empty neighbours"
+    assert rows[0][-1].obj == content
+
+    # All empty is not an error either: the window is simply covered with no rows,
+    # which is what stops it being re-requested forever.
+    assert extractor.to_rows(ZONE, [payload[0], payload[2]], START, END) == []
+
+    # A content that is neither absent nor an object means the response shape
+    # changed, and that must still fail loudly rather than be skipped.
+    for broken in ("nope", 12, [1, 2]):
+        with pytest.raises(ValueError, match="must be a JSON object or null"):
+            extractor.to_rows(
+                ZONE,
+                [{"id": ZONE, "zoneId": ZONE, "dateTime": START.isoformat(),
+                  "content": broken}],
+                START,
+                END,
+            )
+
+
 def test_acoustic_series_at_the_same_time_remain_distinct(config):
     extractor = SonicExtractor(None, None, config)
     epoch_ms = int(START.timestamp() * 1000)

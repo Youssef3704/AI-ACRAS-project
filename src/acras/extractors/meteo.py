@@ -43,8 +43,22 @@ class MeteoExtractor(WindowedExtractor):
             if record.get("zoneId") is not None and UUID(record["zoneId"]) != zone:
                 raise ValueError("Weather response contains an unexpected zoneId")
             content = record.get("content")
+            if content is None:
+                # The route returns records with no content -- a reading it was
+                # asked for and did not get, often carrying success=false. Skip
+                # the record, not the window: raising here discarded every good
+                # record alongside it, and from 2025-12 on most windows hold
+                # both. Measured on 2026-10-05: 32 empty records were losing
+                # 393 valid ones, which is why weather was absent from 48% of
+                # the first build's rows and from 99% of its validation split.
+                continue
             if not isinstance(content, dict):
-                raise ValueError("Weather content must be a JSON object")
+                # A content that is neither absent nor an object means the
+                # response shape changed, which should still fail loudly.
+                raise ValueError(
+                    f"Weather content must be a JSON object or null, got "
+                    f"{type(content).__name__}"
+                )
             rows.append((
                 str(UUID(record["id"])), record.get("kind"), str(zone), record.get("stationId"),
                 moment, record.get("latitude"), record.get("longitude"),
