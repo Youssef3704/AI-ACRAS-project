@@ -10,11 +10,7 @@ from acras.dataset_preparation.dataset import (
     SERIES_COLUMNS,
 )
 from acras.extractors.sonic import SERIES
-from acras.training.dataset import read_manifest, open_frames
-
-#: npz, not json: it stores float64 exactly, where a text format round-trips
-#: through decimal. Keys are "<set>.<feature>.mean" / ".std".
-NORMALIZATION_FILE = "normalization.npz"
+from acras.training.dataset import read_manifest, open_frames, NORMALIZATION_FILE
 
 #: The part whose statistics a model may actually apply. The others are stored
 #: to measure drift between the day blocks, never to standardise with -- a part

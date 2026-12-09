@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import torch
 
 #: Earliest moment the API is known to serve. A property of the dataset, not
 #: of this machine, so it is a constant rather than an environment variable.
@@ -38,6 +39,7 @@ DATA_START = datetime(2025, 6, 15, tzinfo=timezone.utc)
 #: 0-40 Hz, while lfSpectrogram starts at 40 Hz and sees only its harmonics.
 SONIC_FULL_START = datetime(2025, 8, 7, tzinfo=timezone.utc)
 
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 NORMALIZATION_CHUNK_SIZE = 20_000
 

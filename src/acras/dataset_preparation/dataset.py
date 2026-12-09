@@ -481,6 +481,10 @@ def build_detection_dataset(
 
     target = Path(out_dir) / name
     target.mkdir(parents=True, exist_ok=True)
+    log.info(
+        "build %s started: %s .. %s, stations %s, fetch_sonic=%s, writing to %s",
+        name, start.date(), end.date(), list(station_names), fetch_sonic, target,
+    )
     registry = stations.load()
 
     stations = [Station.from_registry(registry, name) for name in station_names]
@@ -809,7 +813,18 @@ def _select_quiet_day_negatives(
 
     quiet: set = set()
     kept: list["pd.DataFrame"] = []
-    for day_start in _iter_window(start, end, timedelta(days=1)):
+    total_days = -(-(end - start) // timedelta(days=1))  # ceiling
+    log.info(
+        "%s: quiet-day pre-pass started, labelling %d day(s) from %s to %s",
+        station.name, total_days, start.date(), end.date(),
+    )
+    for day_number, day_start in enumerate(
+        _iter_window(start, end, timedelta(days=1)), start=1
+    ):
+        log.info(
+            "%s: quiet-day pre-pass day %d/%d (%s), %d quiet so far",
+            station.name, day_number, total_days, day_start.date(), len(quiet),
+        )
         day_end = min(day_start + timedelta(days=1), end)
         labels = _label_range(flight, zone_id, station, day_start, day_end, spec)
         if labels.empty or labels["present"].any():
@@ -832,6 +847,10 @@ def _select_quiet_day_negatives(
         if not picked.empty:
             kept.append(picked.assign(negative_status="random", source=QUIET_SOURCE))
 
+    log.info(
+        "%s: quiet-day pre-pass done, %d quiet day(s) of %d",
+        station.name, len(quiet), total_days,
+    )
     if not kept:
         return quiet, None
     return quiet, pd.concat(kept, ignore_index=True, sort=False)

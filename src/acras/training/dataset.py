@@ -38,6 +38,12 @@ from ..dataset_preparation.dataset import (
     SERIES_WIDTHS,
     VALUES_PER_FRAME,
 )
+from ..extractors.sonic import SERIES
+
+
+#: npz, not json: it stores float64 exactly, where a text format round-trips
+#: through decimal. Keys are "<set>.<feature>.mean" / ".std".
+NORMALIZATION_FILE = "normalization.npz"
 
 #: The pools a row can be drawn from, in the order `AcrasWindows.source` codes
 #: them. `positive` first so the negatives keep the order they are mixed in.
@@ -127,12 +133,34 @@ class AcrasWindows(Dataset):
         *,
         history_seconds: int,
         n_frames: int | None = None,
+        eps: np.float32=np.float32(0.001)
     ) -> None:
         root = Path(root)
         self.path = root / "frames.bin"
         self.t = int(history_seconds)
         if self.t < 1:
             raise ValueError(f"history_seconds must be at least 1, got {history_seconds}")
+
+
+        self.eps = eps
+
+        with np.load(root / NORMALIZATION_FILE) as normalization_values:
+            if normalization_values["history_seconds"] != self.t:
+                raise ValueError("normalization must have been computed over t")
+
+            apply = str(normalization_values["apply"])
+
+            self.weather_mean = normalization_values[f"{apply}.weather.mean"].astype(np.float32)
+            self.weather_std = normalization_values[f"{apply}.weather.std"].astype(np.float32) + self.eps
+
+            self.audio_vector_mean = np.concatenate(
+                [normalization_values[f"{apply}.{series}.mean"].astype(np.float32) for series in SERIES])
+            self.audio_vector_std = np.concatenate(
+                [normalization_values[f"{apply}.{series}.std"].astype(np.float32) for series in SERIES]) + self.eps
+
+            if self.audio_vector_mean.shape != (VALUES_PER_FRAME,) or self.audio_vector_std.shape != (
+                    VALUES_PER_FRAME,):
+                raise ValueError("constructed statistics do not have the required dimensions")
 
         self.n_frames = self.frame_count(root, n_frames)
 
@@ -230,6 +258,9 @@ class AcrasWindows(Dataset):
         return len(self.position)
 
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+
+        #get the normalization columns
+
         if self.frames is None:
             self.frames = np.memmap(
                 self.path, dtype="int16", mode="r", shape=(self.n_frames, VALUES_PER_FRAME)
@@ -240,8 +271,8 @@ class AcrasWindows(Dataset):
         # worker queue anyway, at a less predictable moment.
         window = np.array(self.frames[position - self.t + 1 : position + 1])
         return {
-            "x": torch.from_numpy(window),
-            "weather": torch.from_numpy(self.weather[index].copy()),
+            "x": torch.from_numpy(np.nan_to_num((window - self.audio_vector_mean) / self.audio_vector_std, nan=0.0)),
+            "weather": torch.from_numpy(np.nan_to_num((self.weather[index] - self.weather_mean) / self.weather_std, nan=0.0)),
             "weather_missing": torch.tensor(self.weather_missing[index]),
             "y": torch.tensor(self.target[index]),
         }
