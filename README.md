@@ -177,6 +177,24 @@ Resume uses successful interval coverage, not only a latest timestamp.
 `ingest_gap` identifies failed intervals not yet covered by successful retries,
 including retries split into smaller windows.
 
+## Training on the EPFL clusters
+
+[cluster/README.md](cluster/README.md) gives the full procedure: send the code and
+a built dataset to Kuma, install the environment, run a quick test, run the
+training, and fetch the results.
+
+## Ambiguous negatives (helicopters just outside the radius)
+
+A helicopter a little beyond the 5 km radius is labelled as absent but may still
+be audible. To flag those negative rows, with `.env` loaded:
+
+```bash
+python scripts/flag_distant_helicopters.py data/datasets/detection-acras2-8-v3
+```
+
+It writes `ring.parquet` beside the dataset (negatives with a target within 8 km),
+to be used to drop rows from **training only**. Validation and test keep them.
+
 ## Tests and remaining validation
 
 ```bash

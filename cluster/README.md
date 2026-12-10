@@ -5,6 +5,7 @@ there as a job. Training needs only the dataset folder: no database, no API key.
 
 You need your EPFL username (written `GASPAR` below), the EPFL network or VPN,
 and the dataset folder, here `data/datasets/detection-acras2-8-v1`.
+Your computer also needs `rsync` (`sudo apt install rsync` on Ubuntu/Debian).
 
 ## First time
 
@@ -14,6 +15,7 @@ and the dataset folder, here `data/datasets/detection-acras2-8-v1`.
 bash cluster/push.sh GASPAR@kuma.hpc.epfl.ch data/datasets/detection-acras2-8-v1
 ```
 
+It asks for your password once, at step 1; nothing appears while you type it.
 It must end with `done`. If the connection drops, run it again.
 
 **2. Connect to Kuma.** Every command from here to step 5 runs there, in this folder:
@@ -32,7 +34,7 @@ bash cluster/setup.sh
 **4. Run the quick test** (one epoch on a few rows, 30 minutes at most):
 
 ```bash
-sbatch --qos=debug --time=00:30:00 cluster/kuma.sbatch detection-acras2-8-v1 \
+sbatch --time=00:30:00 cluster/kuma.sbatch detection-acras2-8-v1 \
     --epochs 1 --max-train-rows 5000 --max-eval-rows 2000
 ```
 
@@ -94,7 +96,7 @@ Run `setup.sh` again only if `pyproject.toml` changed.
 |---|---|
 | `Could not resolve hostname`, or the connection times out | The VPN is off |
 | `No such file or directory: .../acras/code` | You are still on your computer: do step 2 |
-| `sbatch: error: ... account` or `... qos` | Your account may not have access to that cluster: ask SCITAS |
+| `sbatch: error: ... account` or `Invalid qos specification` | Your account is not allowed that account or queue. List what it can use: `sacctmgr show assoc user=$USER format=account%15,partition%15,qos%60` |
 | `tail: cannot open 'logs/...'` | The job has not started, or you are not in `~/acras/code` |
 | `GPU: NOT AVAILABLE` | The job stopped on purpose, rather than train on the CPU |
 | `No dataset at ...` | Wrong name: use the folder's name, not its path |
