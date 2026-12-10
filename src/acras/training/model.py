@@ -8,17 +8,17 @@ class BinaryClassificationHelicopterModel(torch.nn.Module):
     def __init__(
         self,
         series: tuple[str, ...] = LIVE_SERIES_ACRAS2,
-        conv_channels: tuple[int, ...] = (32, 64, 64),
+        conv_channels: tuple[int, ...] = (16, 32, 32),
         kernel_sizes: tuple[int, ...] = (49, 5, 3),
         pooled_bins: int = 4,
         history_seconds: int = 60,
         label_seconds: int = 15,
         offset_seconds: int = 0,
-        single_token_encoder_input_output_d: int = 192,
+        single_token_encoder_input_output_d: int = 64,
         n_heads: int = 4,
-        n_layers: int = 3,
+        n_layers: int = 1,
         ff_multiplier: int = 2,
-        dropout: float = 0.1,
+        dropout: float = 0.3,
         weather_hidden: int = 64,
     ):
         super().__init__()
