@@ -91,18 +91,25 @@ def main() -> None:
     args = parser.parse_args()
 
     manifest = json.loads((args.root / "manifest.json").read_text())
-    if len(manifest["stations"]) != 1:
-        raise SystemExit("only single-station datasets are supported")
     inner_radius = float(manifest["spec"]["radius_m"])
-    rows = pd.read_parquet(args.root / "rows.parquet", columns=["moment", "present", "source", "group_day"])
+    rows = pd.read_parquet(args.root / "rows.parquet",
+                           columns=["moment", "station", "present", "source", "group_day"])
+    inner = np.zeros(len(rows), dtype=bool)
+    outer = np.zeros(len(rows), dtype=bool)
 
+    # A distance only means something from one station, so each station's rows
+    # are labelled from its own position.
     with psycopg.connect(Config.from_env().database_url) as conn:
-        name = manifest["stations"][0]
-        latitude, longitude = conn.execute(
-            "select latitude, longitude from station where name = %s", (name,)
-        ).fetchone()
-        inner, outer = present_within(rows, conn, manifest["zone_id"], Station(name, latitude, longitude),
-                                      (inner_radius, args.outer_radius))
+        for name in manifest["stations"]:
+            latitude, longitude = conn.execute(
+                "select latitude, longitude from station where name = %s", (name,)
+            ).fetchone()
+            positions = np.flatnonzero(rows["station"].to_numpy() == name)
+            print(f"{name}: {len(positions)} rows")
+            of_station = rows.iloc[positions].reset_index(drop=True)
+            inner[positions], outer[positions] = present_within(
+                of_station, conn, manifest["zone_id"], Station(name, latitude, longitude),
+                (inner_radius, args.outer_radius))
 
     positive = rows["present"].to_numpy(dtype=bool)
     ring = outer & ~inner & ~positive

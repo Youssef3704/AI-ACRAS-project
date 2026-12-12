@@ -1,0 +1,562 @@
+% CS-433 Project 2 report. Limit: 4 pages, plus references, the ethical risks
+% section (200-400 words) and an appendix (which must describe the AI use).
+% Compile: pdflatex report, bibtex report, pdflatex report, pdflatex report.
+\documentclass[10pt,conference,compsocconf]{IEEEtran}
+
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{decorations.pathreplacing,arrows.meta}
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\begin{document}
+
+\title{Detecting Helicopters Near Geneva from\\ Ground-Station Acoustics}
+
+\author{
+  \IEEEauthorblockN{Ilias Sokolis, Youssef Ben Salem, Youssef Masmoudi}
+  \IEEEauthorblockA{CS-433 Machine Learning, EPFL, ML4Science project with
+  \todo{host lab and supervisor}}
+}
+
+\maketitle
+
+\begin{abstract}
+\todo{Write last: task, data, method, main result against the baseline.}
+\end{abstract}
+
+\section{Introduction}
+
+\todo{One or two sentences on the host lab and what the ACRAS network is for,
+as the lab would describe it.}
+Ground stations of the ACRAS acoustic network listen continuously to the
+surroundings of Geneva airport. Knowing when a helicopter is nearby is useful
+for noise monitoring, but the sound of a helicopter is easy to miss among the
+rest. In the year to 7 December 2026, flight records show about 190
+airliner passes a day within 5\,km of station ACRAS2-8, against fewer than two
+helicopter passes, and road, rail and wind noise come on top of that. We ask
+whether a model can pick out the helicopters from the stations' own processed
+acoustic measurements, without any hand annotation.
+
+\paragraph*{Problem}
+For every second of a station's recording, we predict whether a helicopter is
+within 5\,km (slant range) early enough for its sound to be arriving. The model
+reads the last 60\,s of the station's measurements, one frame per second made of
+spectrograms and directions of arrival, together with the current weather, and
+outputs a score. The score is thresholded for a decision. We do not use raw
+audio, and we do not try to tell helicopter types apart: the data hold too few
+passes of most types, and too few distinct aircraft of each, for that to be
+learned.
+
+\paragraph*{What we built}
+No labelled data set existed, so most of the work went into making one.
+\begin{itemize}
+  \item \emph{Data collection.} A layer of windowed \emph{extractors}, one per
+  source (acoustics, flights, weather), downloads the data in small windows
+  with an audit trail and retries. \emph{Loaders} request only what is missing,
+  so interrupted downloads resume where they stopped.
+  \item \emph{Labels.} The ground truth is computed, not annotated: a labelling
+  function we wrote turns ADS-B aircraft positions into a label for every
+  second, using the distance to the station, the travel time of sound and a
+  list of helicopter types. Radius, label window, history length, aircraft
+  types and the sampling of negatives are all parameters.
+  \item \emph{Dataset builder.} A builder assembles positives and several kinds
+  of negatives (near, aircraft, random, quiet days), stores them in one flat
+  array of frames, and works in time blocks, so that its memory use stays
+  constant over sixteen months of data. We built it for two stations.
+  \item \emph{Model.} A small neural network (about $10^5$ parameters): a
+  convolutional trunk per measurement series over frequency or direction, one
+  token per second, a transformer over the 60 seconds, pooling over the label
+  window and a weather gate. It is described in Section~\ref{sec:method}.
+\end{itemize}
+
+\paragraph*{Evaluation}
+We split the data chronologically by whole days, choose the model and its
+threshold on a validation period, and report the test period once. Since the
+sound of a helicopter fades with distance, we report the results by distance
+as well as overall, and compare with a logistic-regression baseline on the
+band levels of the spectrogram.
+
+\todo{Related work (cite only papers we have read), and one sentence with the
+main result once the numbers are final.}
+
+\section{Data and Dataset Construction}
+\label{sec:data}
+
+\subsection{Task}
+For one station and every second $n$, we predict whether a helicopter is close
+enough for its sound to be arriving at second $n$. The input is the last
+$t=60$\,s of station measurements and the current weather. The labels are not
+annotated by hand: they are derived from aircraft positions.
+
+\subsection{Data sources}
+All data come from the ACRAS programme API, for the station ACRAS2-8 near
+Geneva airport, from 7 August 2025 (the first day with all six acoustic series)
+to 7 December 2026.
+\begin{itemize}
+  \item \textbf{Acoustics}: one frame per second made of six processed series,
+  1451 integers in total (Table~\ref{tab:series}).
+  \item \textbf{Flights}: ADS-B observations over the zone, with position,
+  altitude, airframe identifier and ICAO type.
+  \item \textbf{Weather}: temperature, humidity, pressure, wind, precipitation
+  and cloud cover on a spatial grid, every 15 minutes.
+\end{itemize}
+Raw audio is not used.
+
+\begin{table}[t]
+\centering
+\caption{The six series of an acoustic frame. Azimuth and elevation are
+distributions of the received energy over directions of arrival.}
+\label{tab:series}
+\begin{tabular}{llr}
+\toprule
+Series & Axis & Values \\
+\midrule
+\code{lfSpectrogram} & 40--800\,Hz, 0.95\,Hz steps & 801 \\
+\code{lfAzimuth} & 0--360$^\circ$, 2$^\circ$ steps & 180 \\
+\code{lfElevation} & 0--90$^\circ$, 2$^\circ$ steps & 45 \\
+\code{vlfSpectrogram} & 0--40\,Hz, 0.2\,Hz steps & 200 \\
+\code{vlfAzimuth} & 0--360$^\circ$, 2$^\circ$ steps & 180 \\
+\code{vlfElevation} & 0--90$^\circ$, 2$^\circ$ steps & 45 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At ACRAS2-8, \code{vlfAzimuth} and \code{vlfElevation} are zero at every date we
+checked, so the models use the other four series (1226 values per second).
+
+\subsection{Extractors and loaders}
+The data layer is split in two. An \emph{extractor} downloads one source. It
+cuts the requested period into windows (1\,h for flights, 6\,h for weather,
+10\,min for acoustics) and handles each window in its own database transaction,
+with an audit record of success or failure. Requests are retried with
+exponential back-off on rate limits and server errors. Flights and weather are
+stored in PostgreSQL. Acoustic frames are stored as immutable hourly Parquet
+files, listed in a PostgreSQL manifest.
+
+A \emph{loader} is the only way the rest of the code reads data. Asked for a
+time range, it compares it with the audit records, calls the extractor for the
+missing parts only, and returns a table. An interrupted download therefore
+resumes where it stopped, and a window that was empty is not requested again.
+
+\subsection{Labelling}
+\label{sec:label}
+For a flight observation at latitude $\varphi$, longitude $\lambda$ and
+altitude $h$, the slant range to a station at $(\varphi_s,\lambda_s)$ is
+\begin{equation}
+r=\sqrt{\big(k\cos\varphi_s\,(\lambda-\lambda_s)\big)^2
+        +\big(k\,(\varphi-\varphi_s)\big)^2+h^2},
+\end{equation}
+with $k=111\,194.9$\,m per degree. This flat-Earth approximation differs from
+the great-circle distance by less than 1\,m at 5\,km. $h$ is the geometric
+altitude, or the barometric one if it is missing, interpolated along each
+aircraft's track.
+
+Sound needs up to $d=\lceil R/c\rceil=15$\,s to travel from $R=5$\,km at
+$c=343$\,m/s. Second $n$ is therefore \emph{positive} if a helicopter was
+observed within range $R$ at some time in $[n-o-d,\,n-o]$, the \emph{label
+window} (Figure~\ref{fig:window}). The offset $o$ shifts that window back from
+second $n$; we use $o=0$. The model reads the $t=60$\,s of frames ending at
+second $n$. Helicopters are
+identified by a hand-checked list of ICAO rotorcraft type designators, because
+the ADS-B category alone also tags some fixed-wing aircraft. Helicopters that
+do not transmit ADS-B are invisible to these labels.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[>=Stealth,font=\small]
+  \fill[red!15] (5.15,-0.18) rectangle (6.9,0.18);
+  \draw[->] (0.4,0) -- (8.6,0) node[right,font=\scriptsize] {time};
+  \foreach \x/\l in {0.9/{$n\!-\!t\!+\!1$}, 5.15/{$n\!-\!o\!-\!d$},
+                     6.9/{$n\!-\!o$}, 7.9/{$n$}} {
+    \draw (\x,-0.1) -- (\x,0.1);
+    \node[font=\scriptsize,anchor=north] at (\x,-0.15) {\l};
+  }
+  \node[circle,fill=red!70!black,inner sep=1.6pt] at (6.0,0) {};
+  \draw[decorate,decoration={brace,amplitude=4pt}] (0.9,0.35) -- (7.9,0.35)
+    node[midway,above=4pt] {input: last $t=60$\,s of frames};
+  \draw[decorate,decoration={brace,mirror,amplitude=4pt}] (5.15,-0.7) -- (6.9,-0.7)
+    node[pos=0.3,below=4pt] {label window, $d=15$\,s};
+  \draw[decorate,decoration={brace,mirror,amplitude=4pt}] (6.9,-0.7) -- (7.9,-0.7)
+    node[midway,below=4pt] {$o$};
+\end{tikzpicture}}
+\caption{Windows of one example at second $n$. The model reads the last $t$
+seconds. The label is positive if a helicopter (dot) was within range at any
+time in the shaded label window of length $d$, which ends $o$ seconds before
+$n$. The widths are not to scale: $o$ is drawn wide, but $o=0$ in all our
+experiments.}
+\label{fig:window}
+\end{figure}
+
+\subsection{Choosing the negatives}
+Positive seconds are all kept. Negative seconds are sampled, about five per
+positive, since most of the 16 months contain no helicopter. A 30\,s
+\emph{embargo} on both sides of a positive is used as neither class. The rest
+comes from four pools:
+\begin{itemize}
+  \item \emph{near} (40\% of the per-positive budget): within 10\,min of a
+  helicopter, with a similar background;
+  \item \emph{aircraft} (30\%): another aircraft is in range, so the model
+  cannot simply detect ``an aircraft'';
+  \item \emph{random} (30\%): any other time;
+  \item \emph{quiet days}: 360\,s from each day on which no helicopter came
+  within range. Only seconds in which no other aircraft was in range either
+  are used, so these are pure background (no aircraft or helicopter within
+  range).
+  The per-positive budget would otherwise never sample such days.
+\end{itemize}
+Negatives are drawn as short consecutive runs (20\,s, or 60\,s on quiet days),
+because neighbouring seconds share almost all their 60\,s of history. This
+greatly reduces the audio to download. Table~\ref{tab:params} lists the
+parameters of the labelling and of the build; all of them can be changed.
+
+\begin{table}[t]
+\centering
+\caption{Parameters of the labelling and of the dataset build, with the values
+used.}
+\label{tab:params}
+\small
+\begin{tabular}{p{0.15\columnwidth}p{0.55\columnwidth}r}
+\toprule
+Symbol & Meaning & Value \\
+\midrule
+$R$ & radius: a helicopter closer than this (slant range) counts & 5\,km \\
+$c$ & speed of sound, to turn distance into delay & 343\,m/s \\
+$d$ & label window: $\lceil R/c\rceil$, the longest delay of sound from
+  inside $R$ & 15\,s \\
+$o$ & offset of the label window before second $n$ & 0\,s \\
+$t$ & history: seconds of frames the model reads & 60\,s \\
+-- & embargo around a positive, used as neither class & 30\,s \\
+-- & \emph{near} negatives: distance in time from a helicopter & 10\,min \\
+-- & negatives drawn per positive & 5 \\
+-- & length of a run of negatives (quiet days) & 20\,s (60\,s) \\
+-- & ring radius, used to filter training negatives & 8\,km \\
+-- & time block processed at once by the builder & 4\,h \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Building with bounded memory}
+Storing the 60\,s window of every example would write each frame up to 60 times,
+about 120\,GB. The builder instead writes the audio \emph{once}, as a flat file
+of 16-bit integers (\code{frames.bin}), together with an index:
+\code{segments.parquet} lists the runs of consecutive seconds in that file, and
+\code{rows.parquet} gives for every example its position, label, weather and
+day. An example's input is the slice of 60 frames ending at its position.
+
+The period is processed one station and one 4\,h block at a time
+(Fig.~\ref{fig:build}). Each block is labelled with a margin on both sides, so
+that distances to helicopters near its edges are exact, and only rows inside the
+block are kept. Its audio is appended to the file before the rows that point to
+it, and rows are flushed in groups of 50\,000. Peak memory is thus set mainly
+by the block size and not by the length of the period; only small index tables
+grow with it. After writing, the builder checks that every row's 60\,s of
+history lies inside one uninterrupted segment, so training never reads across a
+gap. Weather is joined backwards in time only, so no row sees a later reading.
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox{0.92\columnwidth}{\centering\small
+for each station and each 4\,h block:\\[2pt]
+load flights $\rightarrow$ label seconds $\rightarrow$ sample negatives\\
+$\rightarrow$ join weather $\rightarrow$ load audio of the chosen seconds\\
+$\rightarrow$ append to \code{frames.bin} $\rightarrow$ append index rows}}
+\caption{One pass of the dataset builder. Nothing from earlier blocks is needed
+again.}
+\label{fig:build}
+\end{figure}
+
+\subsection{Resulting dataset, split and preprocessing}
+The dataset of station ACRAS2-8 has 687\,543 examples over 446 days, 110\,499 of them positive
+(16.1\%): 202\,547 \emph{near}, 160\,996 \emph{aircraft}, 164\,810
+\emph{random} and 48\,691 \emph{quiet-day} negatives. It holds 2\,102\,161
+frames (6.1\,GB).
+
+Neighbouring seconds are nearly identical, so a random split of rows would test
+the model on audio it has effectively seen. We split \emph{whole days} in time
+order, with a one-day gap between the parts (Table~\ref{tab:split}). Each frequency or angle
+bin and each weather variable is standardised with the mean and standard
+deviation of the training part, computed block by block from the file.
+
+\begin{table}[t]
+\centering
+\caption{Chronological split by days.}
+\label{tab:split}
+\begin{tabular}{lrrl}
+\toprule
+Part & Rows & Positive & Period \\
+\midrule
+Train & 447\,473 & 15.8\% & Aug 2025 -- 20 Jul 2026 \\
+Validation & 143\,285 & 17.1\% & 22 Jul -- 26 Sep 2026 \\
+Test & 93\,799 & 15.7\% & 27 Sep -- Dec 2026 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph*{The ring}
+A negative can still contain an audible helicopter just beyond 5\,km. We
+re-run the labeller with $R=8$\,km and call a negative a \emph{ring} negative if
+it becomes positive at 8\,km. We remove the ring negatives from \emph{training
+only}: 16\,170 of them at ACRAS2-8. Otherwise the model would be taught that a
+helicopter at 5--8\,km, which sounds almost like one just inside the radius,
+means ``no helicopter'', and it would be pushed to learn the edge of the
+radius instead of the sound. Validation and test keep every row, ring negatives
+included, so the scores measure what a deployed detector faces and stay
+comparable with a model trained without this filter.
+
+\section{Method}
+\label{sec:method}
+\subsection{Baselines}
+Two references tell us how much the network learns. The first flags every
+second as a helicopter. The second is a logistic regression on ten band levels:
+the mean level over the label window in four 10\,Hz bands of the very-low
+frequency spectrogram and in six bands between 40 and 800\,Hz. It has no
+weather, no direction and no information on how the level changes over time.
+It is class-balanced, and uses the same split and the same training filter as
+the network.
+
+\subsection{Network}
+The network reads the $t=60$ standardised frames ending at second $n$ and the
+current weather (Figure~\ref{fig:model}).
+\begin{enumerate}
+  \item \emph{One trunk per series.} Each series has its own one-dimensional
+  convolutional trunk, applied to every second with the same weights. It has
+  three stride-2 convolutions (16, 32 and 32 channels, kernels of 49, 5 and 3
+  bins, GELU), then an average pooling to four regions along the frequency or
+  angle axis. The first kernel is wide, so that it can see the pattern of several
+neighbouring peaks of a spectrum, not one. Padding
+  is circular for azimuth, which wraps around, and replicated otherwise. The
+  trunks are separate because the axes have different units.
+  \item \emph{Tokens.} The outputs of the trunks are concatenated and mapped by
+  a linear layer to a vector of size $d=64$: one token per second. A learned
+  position is added to each token.
+  \item \emph{Sequence model.} One pre-norm transformer encoder layer (four
+  heads, feed-forward width 128, dropout 0.3) lets the seconds exchange
+  information.
+  \item \emph{Pooling.} Only the tokens of the label window are kept
+  ($d+1=16$ seconds, ending at $n-o$) and combined by a maximum over time, so a
+  short clear moment is not averaged away.
+  \item \emph{Weather.} Thirteen standardised weather variables and a
+  missing-data flag go through a small two-layer network, whose output $g$
+  rescales the pooled vector, $z\odot(1+g)$.
+  \item \emph{Output.} A linear layer gives one score (a logit) for the second.
+\end{enumerate}
+The model has about $10^5$ parameters. Which series it reads is an
+experimental choice: all of them, or only some (Section~\ref{sec:results}).
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox{0.94\columnwidth}{\centering\small
+frames $(60\times W_s)$ per series $s$\\
+$\downarrow$ conv trunk of series $s$, shared over the 60 seconds\\
+$\downarrow$ concatenate, linear to $d=64$, add position\\
+$\downarrow$ transformer encoder layer\\
+$\downarrow$ max over the 16 label-window tokens $\;=\;z$\\
+$z\odot(1+g(\text{weather}))$ $\;\downarrow$ linear $\;\downarrow$ logit}}
+\caption{The network, from the frames of one example to its score.}
+\label{fig:model}
+\end{figure}
+
+\subsection{Training and model selection}
+The loss is binary cross-entropy in which positives weigh as much as the ratio
+of negatives to positives in the training part (about five). We use AdamW with a
+learning rate of $3\cdot10^{-4}$, gradient clipping at 1, batches of 64 and at
+most 20 epochs. The weight decay is unusually large, 1.0 instead of the default
+0.01: with the default, the training loss kept falling while the validation loss
+rose after the first epoch, so the network was \emph{overfitting}. Each epoch is
+scored on the validation part, training stops after eight epochs without
+improvement of validation average precision, and the best epoch is kept. The
+decision threshold is the score that maximises F1 on the validation part. The
+test part is scored once, with the chosen epoch and threshold. Models were
+trained on one NVIDIA L40S GPU of the SCITAS Kuma cluster.
+
+\subsection{Evaluation}
+We report the area under the ROC curve (AUC), which does not depend on the
+share of positives, average precision (AP), and precision, recall and F1 at the
+validation threshold. Because sound weakens with distance, we also report the
+AUC by closest distance of the helicopter (below 2\,km, 2--3\,km, 3--5\,km):
+the positives of each band are compared with all negatives, so bands with
+different numbers of positives remain comparable. Validation scores come from a
+few passes of a few aircraft, mainly in the closest band, so we say how many
+passes stand behind each number. \todo{Spread over seeds, once the final runs
+are done.}
+
+\section{Results}
+\label{sec:results}
+Scores are on the validation part unless stated. The test part was scored once
+per selected model. Each network was trained once (one seed) unless stated, so
+differences of about 0.01 are not meaningful: the same model's AUC differs by
+0.09 between the first and the second half of the validation days.
+\todo{Replace by mean and spread over seeds once the final runs are done.}
+The network reads the very-low-frequency spectrogram (0--40\,Hz) and the
+weather; Appendix~\ref{app:ablation} compares other inputs.
+
+\begin{table}[t]
+\centering
+\caption{Baselines and network on each station. The network is trained on that
+station alone. Best F1 uses the threshold that is best on validation. The
+baselines were not scored on the test part.}
+\label{tab:main}
+\small
+\begin{tabular}{llrrrr}
+\toprule
+ & & \multicolumn{3}{c}{Validation} & Test \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-6}
+Station & Model & AUC & AP & F1 & AUC / AP \\
+\midrule
+ACRAS2-8 & flag every second & 0.50 & 0.17 & 0.29 & -- \\
+         & logistic regression & 0.58 & 0.22 & 0.30 & -- \\
+         & network & \textbf{0.70} & \textbf{0.40} & \textbf{0.39} & 0.70 / 0.37 \\
+\addlinespace
+ACRAS1-8 & flag every second & 0.50 & 0.17 & 0.29 & -- \\
+         & logistic regression & 0.62 & 0.32 & 0.32 & -- \\
+         & network & \textbf{0.74} & \textbf{0.57} & \textbf{0.53} & 0.76 / 0.54 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph*{Against the baselines.}
+Table~\ref{tab:main} shows that the network is clearly above both references
+at both stations, yet the scores are moderate: at ACRAS2-8 the best F1 is 0.39.
+ACRAS1-8 is easier (AP 0.57), and has many more close passes
+(Figure~\ref{fig:distance}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/distance.pdf}
+\caption{Validation AUC by closest distance of the helicopter. Each band's
+positives are compared with all negatives. Solid: model trained on that station
+alone, dashed: trained on both stations. Below each band, the number of passes
+(stretches of consecutive positive seconds) at ACRAS1-8 and ACRAS2-8.}
+\label{fig:distance}
+\end{figure}
+
+\paragraph*{By distance.}
+Figure~\ref{fig:distance} shows the limit of the detector. Within 2\,km the
+AUC is 0.99 at ACRAS1-8 (69 passes) and 0.91 at ACRAS2-8, where it rests on
+11 passes only. Between 2 and 5\,km it falls to 0.76 and 0.68 at ACRAS1-8, and
+0.68 and 0.70 at ACRAS2-8: beyond 3\,km, a helicopter is hard to tell from the
+background at both stations, whichever station the network was trained on.
+Most positives are in these far bands: 61\% (ACRAS1-8) and 71\% (ACRAS2-8)
+of the validation positives lie between 3 and 5\,km.
+
+\paragraph*{Both stations together.}
+One network trained on both stations (dashed lines) did not do better at
+either of them: AUC 0.74 against 0.74 at ACRAS1-8 and 0.69 against 0.70 at
+ACRAS2-8. It did not help although ACRAS1-8 adds 26 helicopters that
+ACRAS2-8 never recorded. Nor did more days of ACRAS2-8: validation average
+precision is the same with half of the training days as with all of them
+(Appendix, Figure~\ref{fig:learning}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/detection.pdf}
+\caption{Recall against the number of false positives, \emph{on the validation
+set}, for the best network of each station (trained on that station alone).
+Each point is one threshold. Recall is the share of positive seconds above the
+threshold, false positives are the negative seconds above it (a count of
+seconds, over all 192{,}924 and 118{,}805 negative validation seconds
+respectively, not a rate per hour). Black: all positives; colours: positives by
+closest distance. The cross is the threshold chosen on validation (best F1), so
+it is optimistic.}
+\label{fig:detection}
+\end{figure*}
+
+\paragraph*{Detection against false alarms.}
+Figure~\ref{fig:detection} shows what a user would get. At the threshold
+chosen on validation, the network flags 42\% of the positive seconds at
+ACRAS1-8 with 6{,}674 false positives (3.5\% of the negative seconds), and
+43\% at ACRAS2-8 with 19{,}411 (16\%). Within 2\,km, ACRAS1-8 detects 90\% of
+the positives with about 1{,}000 false positives (0.5\% of the negatives),
+whereas ACRAS2-8 needs about 54{,}000 (46\%). For helicopters at 3--5\,km, a
+recall of 50\% costs 46{,}000 false positives at ACRAS1-8 (24\%) and 27{,}000
+at ACRAS2-8 (22\%): at that range the detector is of little use.
+The negatives are sampled, with harder cases (near passes, other aircraft)
+over-represented, so these counts are not false alarms per hour of operation.
+
+\section{Discussion}
+\todo{What limits performance, what did not help, limitations, future work.}
+
+\section*{Ethical Risks}
+\todo{200--400 words, required and graded. One risk: affected stakeholder,
+impact, severity and likelihood, how it was evaluated (with sources or
+metrics), and what was changed or why it could not be.}
+
+% \bibliographystyle{IEEEtran}
+% \bibliography{literature}   % enable once the text cites something
+
+\appendices
+\section{Additional Experiments}
+\label{app:ablation}
+
+\begin{table}[h]
+\centering
+\caption{Variations of the network, one seed each. Validation AUC by closest
+distance (0--2, 2--3, 3--5\,km), best F1, and test AUC and AP. Rows 1--5 are
+trained on ACRAS2-8, rows 6--8 on ACRAS1-8; every run reads the very-low-frequency
+spectrogram and the weather, except where stated.}
+\label{tab:ablation}
+\small
+\begin{tabular}{p{0.37\columnwidth}rrr}
+\toprule
+Variation & AUC by distance & F1 & Test \\
+\midrule
+1. history 30\,s & .906 / .673 / .662 & .358 & .695 / .364 \\
+2. history 45\,s & .900 / .644 / .681 & .382 & .699 / .371 \\
+3. \textbf{history 60\,s} (reference) & .910 / .675 / .697 & .387 & .701 / .368 \\
+4. half of the negatives & .931 / .698 / .681 & .390 & .701 / .376 \\
+5. windy negatives counted 3$\times$ & -- & .392 & .704 / .378 \\
+\addlinespace
+6. \textbf{reference} & .992 / .761 / .685 & .528 & .762 / .540 \\
+7. + very-low-frequency direction & .993 / .770 / .681 & .530 & .758 / .557 \\
+8. 16 instead of 4 pooled regions & .994 / .747 / .685 & .535 & .762 / .554 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:ablation} shows no change that goes beyond what a repeated run
+gives. A shorter history (rows 1--2) is slightly worse, more history was not
+tried. Fewer negatives (row 4), a larger weight on windy negatives (row 5),
+the direction of arrival (row 7) and finer pooling over frequency (row 8) change
+nothing. Counting windy negatives three times only moved the decisions: the false-alarm rate in
+wind fell and so did the recall, while the AUC did not improve. Reading the
+spectrogram of 40--800\,Hz alone was worse than the very-low band (AP 0.29
+against 0.40 at ACRAS2-8, in a run stopped early).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\columnwidth]{figures/learning.pdf}
+\caption{Validation average precision and best F1 against the share of the
+training days used (ACRAS2-8). Dots: three seeds; lines: their mean. The
+network learns what it can from half of the days.}
+\label{fig:learning}
+\end{figure}
+
+\section{Use of AI Tools}
+% Required by the course. Edit so that it is exactly what the three of you did.
+We used Claude Code (Anthropic) as an assistant during this project.
+The authors designed and wrote the data pipeline (extractors, loaders,
+labelling function and dataset builder) and the network.
+\todo{Confirm, and say who wrote what.}
+Claude Code was used to:
+\begin{itemize}
+  \item review and refine this code, and find and fix bugs;
+  \item write tests, for instance for a build over two stations;
+  \item add features we asked for: training options (for example a restriction
+  of the training inputs or of the training rows), the ring filter for several
+  stations, scripts that score a saved run by station and by distance, and a
+  script that smooths the scores over time;
+  \item run analyses on our data and run logs, and explain concepts to us;
+  \item draft parts of this report and of our working notes, which we edited.
+\end{itemize}
+All reported numbers come from runs and scripts that we launched ourselves.
+\todo{Say how the authors checked the code and text written with the assistant.}
+The authors are responsible for the content.
+
+\end{document}

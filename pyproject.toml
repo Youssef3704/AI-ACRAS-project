@@ -16,7 +16,7 @@ dependencies = [
 [project.optional-dependencies]
 storage = ["pyarrow>=14"]
 dev = ["pytest>=8"]
-training = ["torch>=2.2", "numpy", "pandas>=2.2", "pyarrow>=14", "scikit-learn>=1.5", "scipy"]
+training = ["torch>=2.2", "numpy", "pandas>=2.2", "pyarrow>=14", "scikit-learn>=1.5", "scipy", "matplotlib>=3.9"]
 analysis = ["pandas>=2.2", "scikit-learn>=1.5", "matplotlib>=3.9", "jupyter>=1.0"]
 
 [tool.setuptools.packages.find]

@@ -38,6 +38,7 @@ def load_model(path: Path) -> BinaryClassificationHelicopterModel:
     model = BinaryClassificationHelicopterModel(
         series=names,
         history_seconds=checkpoint["history_seconds"],
+        pooled_bins=checkpoint.get("pooled_bins", 4),  # absent in checkpoints older than the option
         conv_channels=tuple(w.shape[0] for w in convs),
         kernel_sizes=tuple(w.shape[2] for w in convs),
         single_token_encoder_input_output_d=width,

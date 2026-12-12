@@ -404,7 +404,7 @@ class BinaryClassificationHelicopterModel(torch.nn.Module):
           6. torch.cat(per_series, dim=-1) gives (B, 60, token_width). The concatenation order doesn't matter as long as it's the same every time.
           7. self.to_tokens_projector(...) gives (B, 60, d).
           8. Add self.positions (broadcasts over B), then self.transformer(...) gives (B, 60, d).
-          9. Pool over only the label window, tokens[:, self.label_start:self.label_end], with a mean over dim 1, giving (B, d). That's why label_start/label_end exist. Pooling all 60 would dilute the signal with seconds that
+          9. Pool over only the label window, tokens[:, self.label_start:self.label_end], with a max over dim 1, giving (B, d). That's why label_start/label_end exist. Pooling all 60 would dilute the signal with seconds that
              can't matter.
 
         :param x: the batch vector (B,t,dict)
@@ -437,7 +437,8 @@ class BinaryClassificationHelicopterModel(torch.nn.Module):
 
         transformed_vector = self.transformer(token_vector) # (B,60, tokenizer_output_dim, transformer goes from d -> d)
 
-        pooled_vector = transformed_vector[:, self.label_start:self.label_end].mean(dim=1) #(B, tokenizer_output_dim)
+        # Max rather than mean: each feature keeps its strongest second, so a short clear moment is not averaged away.
+        pooled_vector = transformed_vector[:, self.label_start:self.label_end].amax(dim=1) #(B, tokenizer_output_dim)
 
         #now do the dot product between the pooled vector and the
 
