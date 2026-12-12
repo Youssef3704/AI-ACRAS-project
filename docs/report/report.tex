@@ -481,7 +481,23 @@ The negatives are sampled, with harder cases (near passes, other aircraft)
 over-represented, so these counts are not false alarms per hour of operation.
 
 \section{Discussion}
-\todo{What limits performance, what did not help, limitations, future work.}
+\paragraph*{The weak spot: distant helicopters.}
+The detector separates close helicopters almost perfectly at ACRAS1-8 (AUC 0.99
+within 2\,km) but poorly between 3 and 5\,km (about 0.68 at both stations),
+which is where most positive seconds are (Figure~\ref{fig:distance}). The changes
+we tried did not move this figure by much: history length, share of negatives,
+direction of arrival, finer frequency pooling, training on non-overlapping rows
+and training on both stations (Table~\ref{tab:ablation},
+Figure~\ref{fig:distance}). We suspect that at this range the helicopter is often
+buried in the background. A measurement at ACRAS2-8 supports this: between 300
+and 700\,Hz, seconds with a helicopter at 3--5\,km are on average 7.3\,dB above
+the background, whose own spread (standard deviation) is 9.3\,dB, and this level
+alone gives an AUC of 0.65. This is not a proof: the measurement concerns one
+band, which is not the one the network reads in our main results, and a larger
+network with the strong weight decay was not tried on ACRAS1-8. Missing labels
+may also play a part, since helicopters without ADS-B count as negatives.
+
+\todo{Other limitations and future work.}
 
 \section*{Ethical Risks}
 \todo{200--400 words, required and graded. One risk: affected stakeholder,
