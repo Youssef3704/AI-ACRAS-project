@@ -505,8 +505,11 @@ Pooled run 5273697, unsmoothed scores. Validation days cut in two: earlier half
 ## 9. State of the code
 
 - Everything described here is committed on GitHub (`main` and `training-fixes`),
-  including the report draft in `docs/report/`. Datasets, run outputs and audio
-  clips are not in Git.
+  including the report draft in `docs/report/`. Datasets and audio clips are not
+  in Git.
+- Seven runs are in `data/runs/`, named `station_inputs_variant_jobNUMBER` (the
+  job number is the one used in these notes). Other runs, including 5282798
+  (stride 60), are not there.
 - Runs show code version `…-dirty`, so they cannot be told apart by commit:
   use the options line at the top of each log.
 

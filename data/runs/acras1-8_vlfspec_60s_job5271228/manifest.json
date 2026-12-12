@@ -1,0 +1,112 @@
+{
+  "name": "detection-acras1-8-v1",
+  "built_at": "2026-12-10T23:35:26.017348+00:00",
+  "git_commit": "5d84bb39e54f388242152145686b92ff8aa23a38",
+  "zone_id": "01a0435f-514a-7e54-b78e-51552112e6be",
+  "stations": [
+    "ACRAS1-8"
+  ],
+  "range": {
+    "start": "2025-08-07T00:00:00+00:00",
+    "end": "2026-12-07T00:00:00+00:00"
+  },
+  "spec": {
+    "history_seconds": 60,
+    "offset_seconds": 0,
+    "window_seconds": 15,
+    "radius_m": 5000.0,
+    "categories": [
+      "A7"
+    ],
+    "types": [
+      "A109",
+      "A119",
+      "A139",
+      "A169",
+      "ALO3",
+      "AS32",
+      "AS50",
+      "AS55",
+      "B407",
+      "B429",
+      "B505",
+      "CLON",
+      "EC20",
+      "EC30",
+      "EC35",
+      "EC45",
+      "G2CA",
+      "GAZL",
+      "H160",
+      "H47",
+      "KMAX",
+      "R44",
+      "R66"
+    ],
+    "stride": 1,
+    "negatives_per_positive": 5.0,
+    "negative_mix": {
+      "near": 0.4,
+      "aircraft": 0.3,
+      "random": 0.3
+    },
+    "guard_seconds": 30,
+    "near_seconds": 600,
+    "negative_block_seconds": 20,
+    "quiet_day_negatives": 360,
+    "quiet_day_block_seconds": 60,
+    "weather_max_age_seconds": 7200,
+    "chunk_hours": 4,
+    "seed": 0,
+    "fetch_sonic": true
+  },
+  "frames": {
+    "path": "frames.bin",
+    "shape": [
+      3174876,
+      1451
+    ],
+    "dtype": "int16",
+    "values_per_frame": 1451,
+    "series_order": [
+      "lfSpectrogram",
+      "lfAzimuth",
+      "lfElevation",
+      "vlfSpectrogram",
+      "vlfAzimuth",
+      "vlfElevation"
+    ],
+    "bytes": 9213490152
+  },
+  "counts": {
+    "rows": 1030646,
+    "positive": 168032,
+    "segments": 27130,
+    "group_days": 485,
+    "by_source": {
+      "near": 324378,
+      "random": 250715,
+      "aircraft": 246760,
+      "positive": 168032,
+      "quiet": 40761
+    },
+    "by_type": {
+      "EC45": 75830,
+      "AS50": 34281,
+      "R66": 4288,
+      "EC30": 2979,
+      "B505": 2500,
+      "AS32": 3634,
+      "A109": 8825,
+      "A139": 4312,
+      "B429": 18987,
+      "GAZL": 57,
+      "EC35": 2952,
+      "B407": 3688,
+      "G2CA": 5038,
+      "H47": 345,
+      "A119": 444,
+      "AS55": 244
+    }
+  }
+}

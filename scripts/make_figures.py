@@ -32,7 +32,7 @@ from score_by_station import load_validation  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "report" / "figures"
 POOLED_DATASET = ROOT / "data" / "datasets" / "detection-pooled-v1"
-POOLED_RUN = ROOT / "data" / "runs" / "acras-train-5273697"
+POOLED_RUN = ROOT / "data" / "runs" / "pooled_vlfspec_60s_job5273697"
 
 # Colour-blind safe (Okabe-Ito). Station = colour, trained alone or pooled = line style.
 BLUE, ORANGE, GREEN, RED = "#0072B2", "#E69F00", "#009E73", "#D55E00"
@@ -121,8 +121,8 @@ def figure_learning() -> None:
 
 # The best network of each station, trained on that station alone, and its dataset.
 BEST_PER_STATION = {
-    "ACRAS1-8": (ROOT / "data" / "datasets" / "detection-acras1-8-v1", ROOT / "data" / "runs" / "acras-train-5271228"),
-    "ACRAS2-8": (ROOT / "data" / "datasets" / "detection-acras2-8-v3", ROOT / "data" / "runs" / "acras-train-5267939"),
+    "ACRAS1-8": (ROOT / "data" / "datasets" / "detection-acras1-8-v1", ROOT / "data" / "runs" / "acras1-8_vlfspec_60s_job5271228"),
+    "ACRAS2-8": (ROOT / "data" / "datasets" / "detection-acras2-8-v3", ROOT / "data" / "runs" / "acras2-8_vlfspec_60s_job5267939"),
 }
 
 

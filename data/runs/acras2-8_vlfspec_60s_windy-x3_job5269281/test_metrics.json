@@ -1,0 +1,34 @@
+{
+  "auc": 0.704020623992923,
+  "ap": 0.3780961778305383,
+  "precision": 0.3394455763412978,
+  "recall": 0.3724427584338166,
+  "by_source": {
+    "positive": {
+      "rows": 14762,
+      "predicted_positive": 0.3724427584338166
+    },
+    "near": {
+      "rows": 26289,
+      "predicted_positive": 0.16771273156072883
+    },
+    "aircraft": {
+      "rows": 21954,
+      "predicted_positive": 0.13769700282408673
+    },
+    "random": {
+      "rows": 21854,
+      "predicted_positive": 0.12043561819346572
+    },
+    "quiet": {
+      "rows": 8940,
+      "predicted_positive": 0.07102908277404922
+    }
+  },
+  "val_best_f1": {
+    "f1": 0.3919294892216204,
+    "precision": 0.4081840300818403,
+    "recall": 0.37691993464052287,
+    "threshold_logit": 0.058805201202631
+  }
+}
