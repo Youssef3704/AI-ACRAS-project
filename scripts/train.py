@@ -20,6 +20,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from acras.dataset_preparation.dataset import SERIES_COLUMNS
 from acras.training.train import TrainConfig, fit
 
 
@@ -41,6 +42,24 @@ def main(argv: list[str] | None = None) -> int:
                         help="train on the first N rows only, for the overfit sanity check")
     parser.add_argument("--max-eval-rows", type=int, default=None,
                         help="score a random subset of this many val and test rows, for CPU smoke runs")
+    parser.add_argument("--max-range", type=float, default=None, metavar="METRES",
+                        help="leave out positives whose closest approach is farther than this")
+    parser.add_argument("--train-days-fraction", type=float, default=defaults.train_days_fraction,
+                        help="train on this share of the training days, drawn at random (0 to 1)")
+    parser.add_argument("--train-stride", type=int, default=defaults.train_stride, metavar="SECONDS",
+                        help="keep only training rows at least this many seconds apart in time; 60 "
+                             "with a 60 s history means no two rows share audio. Val and test are unchanged")
+    parser.add_argument("--series", nargs="+", choices=("all", *SERIES_COLUMNS), default=list(defaults.series),
+                        metavar="NAME", help="inputs the model reads: 'all' six, or names. Default: all "
+                                             "but vlfAzimuth and vlfElevation, which are zero at ACRAS2-8")
+    parser.add_argument("--history", type=int, default=None, metavar="SECONDS",
+                        help="use only the last SECONDS of input, at least 16. Default: what the dataset was built with")
+    parser.add_argument("--pooled-bins", type=int, default=defaults.pooled_bins, metavar="N",
+                        help="regions each series' frequency axis is averaged into after the convolutions")
+    parser.add_argument("--train-negatives-fraction", type=float, default=defaults.train_negatives_fraction,
+                        help="train on this share of the training negatives, all positives kept (0 to 1)")
+    parser.add_argument("--windy-negative-weight", type=int, default=defaults.windy_negative_weight, metavar="N",
+                        help="count training negatives in the windiest third N times")
     parser.add_argument("--out", type=Path, default=defaults.out, help="where to write the checkpoint")
     args = parser.parse_args(argv)
 
@@ -61,6 +80,14 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         max_train_rows=args.max_train_rows,
         max_eval_rows=args.max_eval_rows,
+        max_range_m=args.max_range,
+        train_days_fraction=args.train_days_fraction,
+        train_stride=args.train_stride,
+        series=tuple(SERIES_COLUMNS) if "all" in args.series else tuple(args.series),
+        history_seconds=args.history,
+        pooled_bins=args.pooled_bins,
+        train_negatives_fraction=args.train_negatives_fraction,
+        windy_negative_weight=args.windy_negative_weight,
         out=args.out,
     ))
     return 0

@@ -2,12 +2,12 @@
 # Real training, on one GPU. Submit on Kuma, from ~/acras/code:
 #
 #   sbatch cluster/kuma.sbatch detection-acras2-8-v1
-#   sbatch --qos=debug --time=00:30:00 cluster/kuma.sbatch detection-acras2-8-v1 \
+#   sbatch --time=00:30:00 cluster/kuma.sbatch detection-acras2-8-v1 \
 #       --epochs 1 --max-train-rows 5000 --max-eval-rows 2000      # quick test first
 #
 #SBATCH --job-name=acras-train
 #SBATCH --partition=l40s
-#SBATCH --qos=normal
+#SBATCH --qos=academic
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8

@@ -145,8 +145,10 @@ class AcrasWindows(Dataset):
         self.eps = eps
 
         with np.load(root / NORMALIZATION_FILE) as normalization_values:
-            if normalization_values["history_seconds"] != self.t:
-                raise ValueError("normalization must have been computed over t")
+            # Per-bin statistics, so they also hold for a shorter history than
+            # the one they were computed over, but not for a longer one.
+            if normalization_values["history_seconds"] < self.t:
+                raise ValueError("normalization must have been computed over at least t seconds")
 
             apply = str(normalization_values["apply"])
 
