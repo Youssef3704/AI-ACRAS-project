@@ -407,6 +407,31 @@ Hypothesis: 4 regions (10 Hz each for VLF) lose the rotor harmonic spacing.
 No clear gain (all within one-seed noise). Train loss went lower (0.700 against
 about 0.72) with no better validation score. Hypothesis not supported.
 
+### Training rows 60 s apart (`--train-stride 60`, job 5282798), station 1-8, one seed
+
+VLF spectrogram and weather, 4 pooled bins, decay 1.0, patience 20. Code version
+`5d84bb3-dirty`. With a 60 s history, no two kept training rows share a frame.
+Validation and test are unchanged.
+
+Kept 26,759 of 629,237 training rows (4.3%), 2,109 positive (7.9%, against about
+16% before: thinning also changed the class balance, and `pos_weight` follows it).
+
+| | Stride 1 (5271228) | Stride 60 (5282798) |
+|---|---|---|
+| Val best AP | 0.566 | 0.564 (epoch 9) |
+| Val best F1 (P / R) | 0.528 (0.71 / 0.42) | 0.520 (0.65 / 0.44) |
+| Val AUC 0–2 / 2–3 / 3–5 km | 0.992 / 0.761 / 0.685 | 0.993 / 0.781 / 0.676 |
+| Test AUC / AP | 0.762 / 0.540 | 0.747 / 0.518 |
+
+- Validation is about the same: overlapping rows seem to add little (*inferred*,
+  one seed each).
+- Test is slightly lower (AP −0.022); not known whether that is noise.
+- About 420 steps per epoch, against about 9,800: further experiments are much
+  cheaper.
+- Train loss stays near 0.89 (about 0.72 before). Not comparable as it is, since
+  `pos_weight` differs.
+- Not done: seeds 1 and 2.
+
 ### Pooled two-station run (job 5273697), VLF spectrogram, 4 bins
 
 Val best AP 0.508, F1 0.471; val AUC 0–2 / 2–3 / 3–5 km 0.985 / 0.738 / 0.687;
@@ -479,12 +504,9 @@ Pooled run 5273697, unsmoothed scores. Validation days cut in two: earlier half
 
 ## 9. State of the code
 
-- On GitHub, branch `training-fixes`: cluster fixes, small model,
-  `recall_by_distance.py`, `flag_distant_helicopters.py`.
-- **Not yet committed:** ring filter, `--max-range`, `--train-days-fraction`,
-  AUC-by-distance, best F1 and validation ROC image (`plots.py`), max pooling,
-  logistic regression baseline, `low_frequency_noise.py`, `matplotlib` in the
-  training extra, this file.
+- Everything described here is committed on GitHub (`main` and `training-fixes`),
+  including the report draft in `docs/report/`. Datasets, run outputs and audio
+  clips are not in Git.
 - Runs show code version `…-dirty`, so they cannot be told apart by commit:
   use the options line at the top of each log.
 

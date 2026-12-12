@@ -499,7 +499,7 @@ metrics), and what was changed or why it could not be.}
 \centering
 \caption{Variations of the network, one seed each. Validation AUC by closest
 distance (0--2, 2--3, 3--5\,km), best F1, and test AUC and AP. Rows 1--5 are
-trained on ACRAS2-8, rows 6--8 on ACRAS1-8; every run reads the very-low-frequency
+trained on ACRAS2-8, rows 6--9 on ACRAS1-8; every run reads the very-low-frequency
 spectrogram and the weather, except where stated.}
 \label{tab:ablation}
 \small
@@ -516,6 +516,7 @@ Variation & AUC by distance & F1 & Test \\
 6. \textbf{reference} & .992 / .761 / .685 & .528 & .762 / .540 \\
 7. + very-low-frequency direction & .993 / .770 / .681 & .530 & .758 / .557 \\
 8. 16 instead of 4 pooled regions & .994 / .747 / .685 & .535 & .762 / .554 \\
+9. training rows 60\,s apart & .993 / .781 / .676 & .520 & .747 / .518 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -528,6 +529,13 @@ nothing. Counting windy negatives three times only moved the decisions: the fals
 wind fell and so did the recall, while the AUC did not improve. Reading the
 spectrogram of 40--800\,Hz alone was worse than the very-low band (AP 0.29
 against 0.40 at ACRAS2-8, in a run stopped early).
+
+Keeping only training rows at least 60\,s apart (row 9), so that no two share a
+frame, leaves 4.3\% of the training rows and gives nearly the same validation AP
+(0.564 against 0.566), which suggests that overlapping rows add little. Its test
+AP is slightly lower (0.518 against 0.540). The thinning also lowers the share of
+positives in training from about 16\% to 8\%, and this run stopped after 20
+epochs without improvement, with no limit of 20 epochs.
 
 \begin{figure}[h]
 \centering
