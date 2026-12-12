@@ -2,6 +2,7 @@
 
     python scripts/prepare_training.py data/datasets/detection-acras2-8-v1   # only if split.json is missing
     python scripts/baseline.py data/datasets/detection-acras2-8-v1
+    python scripts/baseline.py data/datasets/detection-acras2-8-v1 --no-weather
 
 Trains three models on the train days and scores them on the validation days,
 with the same split and the same metrics as `train.py`:
@@ -10,10 +11,16 @@ with the same split and the same metrics as `train.py`:
     logistic   logistic regression on all the features below
     boosting   gradient-boosted trees on the same features
 
-Features of one row: the level in a few frequency bands and how strongly the
-sound comes from one direction, averaged over the seconds the label covers;
-the same numbers minus their average over the earlier seconds of the history
-(is it getting louder?); and the weather.
+Features of one row: the level in a few frequency bands, in the two bands where
+a helicopter should stand out (300-700 Hz, and the 10-25 Hz of the main rotor),
+how much the spectrum has sharp peaks (a rotor makes evenly spaced tones), and
+how strongly the sound comes from one direction, all averaged over the seconds
+the label covers; the same numbers minus their average over the earlier seconds
+of the history (is it getting louder?); and the weather, unless --no-weather.
+
+Why --no-weather: each day has its own weather, so a flexible model can learn
+"on the day with this temperature there was a helicopter", which says nothing
+about a new day.
 
 No GPU needed. The test days are scored only with `--test`: use it once, at the end.
 """
@@ -41,18 +48,26 @@ LF_BANDS = 10  # about 76 Hz each, over 40-800 Hz
 VLF_BANDS = 4  # 10 Hz each, over 0-40 Hz
 RANGE_BANDS_M = (0, 2000, 3000, 4000, 5000)
 
+# Bin k of lfSpectrogram is 40 + 0.95 k Hz; bin k of vlfSpectrogram is 0.2 k Hz.
+LF_300_700_HZ = slice(274, 696)  # where helicopter and background differ most
+VLF_10_25_HZ = slice(50, 126)  # blade-passage frequency of a main rotor
+
 FRAME_FEATURES = (
     "loudness",
     *(f"lf_band_{i}" for i in range(LF_BANDS)),
     *(f"vlf_band_{i}" for i in range(VLF_BANDS)),
+    "lf_300_700hz",
+    "vlf_10_25hz",
+    "lf_peakiness",
+    "vlf_peakiness",
     "azimuth_peak",
     "elevation_peak",
 )
-FEATURES = (
+SOUND_FEATURES = (
     *(f"{name}_now" for name in FRAME_FEATURES),
     *(f"{name}_rise" for name in FRAME_FEATURES),
-    *NORMALIZED_WEATHER_COLUMNS,
 )
+FEATURES = (*SOUND_FEATURES, *NORMALIZED_WEATHER_COLUMNS)
 
 
 def describe_frames(frames: np.ndarray) -> np.ndarray:
@@ -61,6 +76,11 @@ def describe_frames(frames: np.ndarray) -> np.ndarray:
     columns = [part["lfSpectrogram"].mean(axis=1)]
     for series, bands in (("lfSpectrogram", LF_BANDS), ("vlfSpectrogram", VLF_BANDS)):
         columns += [band.mean(axis=1) for band in np.array_split(part[series], bands, axis=1)]
+    columns.append(part["lfSpectrogram"][:, LF_300_700_HZ].mean(axis=1))
+    columns.append(part["vlfSpectrogram"][:, VLF_10_25_HZ].mean(axis=1))
+    for series in ("lfSpectrogram", "vlfSpectrogram"):
+        # The strongest bin above the typical one: high when there are clear tones.
+        columns.append(part[series].max(axis=1) - np.median(part[series], axis=1))
     for series in ("lfAzimuth", "lfElevation"):
         # High when the sound comes from one direction, near 0 when from everywhere.
         columns.append(part[series].max(axis=1) - part[series].mean(axis=1))
@@ -93,7 +113,7 @@ def make_features(data: AcrasWindows, totals: np.ndarray, offset: int, window: i
     return np.hstack([now, now - before, data.weather]).astype("float32")
 
 
-def make_models(seed: int) -> dict:
+def make_models(seed: int, n_features: int) -> dict:
     # "balanced" gives positives and negatives the same total weight, as
     # pos_weight does for the neural network.
     def logistic():
@@ -115,8 +135,8 @@ def make_models(seed: int) -> dict:
     )
     return {
         "loudness": (logistic(), [FEATURES.index("loudness_now")]),
-        "logistic": (logistic(), list(range(len(FEATURES)))),
-        "boosting": (boosting, list(range(len(FEATURES)))),
+        "logistic": (logistic(), list(range(n_features))),
+        "boosting": (boosting, list(range(n_features))),
     }
 
 
@@ -137,13 +157,16 @@ def main() -> None:
     parser.add_argument("root", type=Path, help="the dataset directory")
     parser.add_argument("--out", type=Path, default=None, help="default: data/runs/baseline-<dataset name>")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--no-weather", action="store_true", help="use the sound features only")
     parser.add_argument("--test", action="store_true", help="also score the test days: only once, at the end")
     args = parser.parse_args()
 
     for name in ("split.json", "normalization.npz"):
         if not (args.root / name).is_file():
             raise SystemExit(f"{args.root / name} is missing: run scripts/prepare_training.py first")
-    out = args.out or Path("data/runs") / f"baseline-{args.root.resolve().name}"
+    suffix = "-no-weather" if args.no_weather else ""
+    out = args.out or Path("data/runs") / f"baseline-{args.root.resolve().name}{suffix}"
+    names = SOUND_FEATURES if args.no_weather else FEATURES
 
     spec = read_manifest(args.root)["spec"]
     history, offset, window = (int(spec[k]) for k in ("history_seconds", "offset_seconds", "window_seconds"))
@@ -157,8 +180,9 @@ def main() -> None:
     for part in parts:
         tables[part] = rows_for(rows, split, part)
         data[part] = AcrasWindows(args.root, tables[part], history_seconds=history)
-        features[part] = make_features(data[part], totals, offset, window)
+        features[part] = make_features(data[part], totals, offset, window)[:, : len(names)]
         print(f"{part:<5} {len(tables[part]):>8,} rows, {data[part].target.mean():.1%} positive")
+    print(f"{len(names)} features{' (no weather)' if args.no_weather else ''}")
 
     # A weather column with no value at all on the train days teaches nothing, and
     # the boosting model refuses it: make it constant everywhere.
@@ -168,7 +192,7 @@ def main() -> None:
 
     results = {}
     scores_of = {part: {} for part in parts}
-    for name, (model, columns) in make_models(args.seed).items():
+    for name, (model, columns) in make_models(args.seed, len(names)).items():
         print(f"training {name}...", flush=True)
         model.fit(features["train"][:, columns], data["train"].target)
         results[name] = {}
@@ -189,7 +213,8 @@ def main() -> None:
         print(pd.DataFrame({n: r[part]["recall_by_distance"] for n, r in results.items()}).T.round(3).to_string())
 
     out.mkdir(parents=True, exist_ok=True)
-    (out / "metrics.json").write_text(json.dumps(results, indent=2) + "\n")
+    settings = {"dataset": str(args.root), "no_weather": args.no_weather, "features": list(names)}
+    (out / "metrics.json").write_text(json.dumps({"settings": settings, **results}, indent=2) + "\n")
     for part in parts[1:]:
         # One line per row, to look at the mistakes afterwards.
         kept = tables[part][["moment", "position", "present", "source", "min_range_m"]]
