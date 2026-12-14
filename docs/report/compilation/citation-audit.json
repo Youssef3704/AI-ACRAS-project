@@ -1,0 +1,46 @@
+{
+  "sequence": [
+    "pdflatex",
+    "bibtex",
+    "pdflatex",
+    "pdflatex"
+  ],
+  "pdf_sha256": "0c515fcf13adb2ac8d6fb1b1712a57963a77adbd8a1d4e1c2e4d369daa5770af",
+  "source_sha256": "dd4f2e6cddccefc090dc66b64c3c13652391a7be8f86f5927033209273fdc612",
+  "total_pages": 6,
+  "main_pages": 4,
+  "references_page": 5,
+  "references": {
+    "chritin2016": "1",
+    "vaswani2017": "2",
+    "loshchilov2019": "3"
+  },
+  "citation_occurrences": [
+    {
+      "key": "chritin2016",
+      "page": 1,
+      "visible_text": "[1]"
+    },
+    {
+      "key": "vaswani2017",
+      "page": 1,
+      "visible_text": "[2]"
+    },
+    {
+      "key": "loshchilov2019",
+      "page": 3,
+      "visible_text": "[3]"
+    },
+    {
+      "key": "chritin2016",
+      "page": 4,
+      "visible_text": "[1]"
+    }
+  ],
+  "unresolved_citations": 0,
+  "undefined_citation_warnings": 0,
+  "source_files": {
+    "report.tex": "dd4f2e6cddccefc090dc66b64c3c13652391a7be8f86f5927033209273fdc612",
+    "literature.bib": "2c4ca5b21cfcbdb0e8ce005635111866043a8c5311391de99e245d2501c2f0c5"
+  }
+}

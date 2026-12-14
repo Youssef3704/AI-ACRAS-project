@@ -1,46 +1,57 @@
 """The figures of the report, written to docs/report/figures/.
 
-    python scripts/make_figures.py
+    python scripts/make_figures.py --figures distance learning
+    python scripts/make_figures.py --figures detection  # needs original saved scores
+    python scripts/make_figures.py --restyle-detection  # optional PyMuPDF, style only
 
 Three figures:
   distance.pdf   AUC by closest distance of the helicopter, per station, alone and pooled.
   learning.pdf   validation AP and best F1 against the share of training days.
-  detection.pdf  detection rate against false-alarm seconds per hour (log axis).
+  detection.pdf  recall against sampled false-positive seconds (log axis).
 
-The numbers in `distance` and `learning` are copied from the logs of the runs
-named below (they are not recomputed). `detection` is computed from the saved
-validation scores of the pooled run, which must be in data/runs/ together with
-the pooled dataset in data/datasets/ (needs rows.parquet only).
+Distance and learning use attributed, recorded aggregate results, without
+pretending to rerun experiments. Detection requires each standalone run's
+saved validation scores and matching dataset indices. When these are absent,
+keep the original vector PDF; --restyle-detection changes only its vector
+colours/dashes, checking that every curve coordinate and text string survives.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")
+if __name__ == "__main__":
+    # Batch rendering must not switch an importing notebook away from inline
+    # display: doing so silently removes its later learning-curve output.
+    matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from score_by_station import load_validation  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+from eda_utils import PALETTE  # noqa: E402
+
 OUT = ROOT / "docs" / "report" / "figures"
 POOLED_DATASET = ROOT / "data" / "datasets" / "detection-pooled-v1"
 POOLED_RUN = ROOT / "data" / "runs" / "acras-train-5273697"
 
-# Colour-blind safe (Okabe-Ito). Station = colour, trained alone or pooled = line style.
-BLUE, ORANGE, GREEN, RED = "#0072B2", "#E69F00", "#009E73", "#D55E00"
-STATION_COLOUR = {"ACRAS1-8": BLUE, "ACRAS2-8": ORANGE}
+# Both station curves are neural models; classical-baseline orange is not used.
+BLUE, ORANGE, GREEN, RED = (PALETTE[k] for k in ("model", "baseline", "close", "difficult"))
+STATION_COLOUR = {"ACRAS1-8": BLUE, "ACRAS2-8": PALETTE["background"]}
+REPORTED_STRETCHES = {"ACRAS1-8": [69, 68, 49], "ACRAS2-8": [11, 39, 109]}
+# These counts are transcribed from the existing distance.pdf. The original
+# main() computed them on POOLED validation, whereas standalone AUCs use each
+# station's own split. They are contextual support counts, not identical samples.
 
 plt.rcParams.update({
-    "font.size": 7, "axes.titlesize": 7.5, "axes.labelsize": 7, "legend.fontsize": 6.2,
-    "xtick.labelsize": 6.5, "ytick.labelsize": 6.5, "axes.spines.top": False, "axes.spines.right": False,
+    "font.size": 8, "axes.titlesize": 8, "axes.labelsize": 8, "legend.fontsize": 7,
+    "xtick.labelsize": 7.5, "ytick.labelsize": 7.5, "axes.spines.top": False, "axes.spines.right": False,
     "axes.linewidth": 0.6, "lines.linewidth": 1.3, "pdf.fonttype": 42,
 })
 
@@ -78,13 +89,15 @@ def passes_per_band(rows: pd.DataFrame) -> dict[str, list[int]]:
     return out
 
 
-def figure_distance(passes: dict[str, list[int]]) -> None:
-    fig, ax = plt.subplots(figsize=(3.4, 2.3))
+def figure_distance(passes: dict[str, list[int]] | None = None, *, save: bool = True):
+    passes = REPORTED_STRETCHES if passes is None else passes
+    fig, ax = plt.subplots(figsize=(3.45, 2.55))
     x = np.arange(len(BANDS))
     for (station, how), values in AUC_BY_DISTANCE.items():
         ax.plot(x, values, color=STATION_COLOUR[station], linestyle="-" if how == "alone" else "--",
-                marker="o" if how == "alone" else "s", markersize=3.5, markerfacecolor="white" if how == "pooled" else None,
-                label=f"{station}, trained {how}")
+                marker="o" if station == "ACRAS1-8" else "s", markersize=4,
+                markerfacecolor="white" if how == "pooled" else STATION_COLOUR[station],
+                label=f"{station.removeprefix('ACRAS')}, {how}")
     ax.axhline(0.5, color="0.5", linewidth=0.6, linestyle=":")
     ax.text(2.45, 0.505, "chance", ha="right", va="bottom", color="0.4", fontsize=6)
     ax.set_xticks(x)
@@ -92,31 +105,38 @@ def figure_distance(passes: dict[str, list[int]]) -> None:
     ax.set_xlim(-0.2, 2.45)
     ax.set_ylim(0.45, 1.0)
     ax.set_ylabel("validation AUC")
-    ax.set_xlabel("closest distance (passes at ACRAS1-8 / ACRAS2-8)")
-    ax.legend(frameon=False, loc="upper right")
-    fig.tight_layout(pad=0.3)
-    fig.savefig(OUT / "distance.pdf")
-    plt.close(fig)
+    ax.set_xlabel("distance band; pooled stretches at 1-8 / 2-8")
+    ax.legend(frameon=False, loc="upper right", ncols=2, columnspacing=.7, handlelength=1.6)
+    ax.grid(axis="y", color="0.9", linewidth=.5)
+    fig.tight_layout(pad=0.6)
+    if save:
+        fig.savefig(OUT / "distance.pdf")
+        plt.close(fig)
+    return fig
 
 
-def figure_learning() -> None:
-    fig, ax = plt.subplots(figsize=(3.4, 1.9))
+def figure_learning(*, save: bool = True):
+    fig, ax = plt.subplots(figsize=(3.45, 2.05))
     xs = sorted(LEARNING)
-    for index, (name, colour, marker) in enumerate((("average precision", BLUE, "o"), ("best F1", ORANGE, "s"))):
+    for index, (name, colour, marker) in enumerate((("AP", BLUE, "o"), ("best F1", PALETTE["background"], "s"))):
         for x in xs:
             ax.scatter([x] * 3, [v[index] for v in LEARNING[x]], color=colour, s=7, alpha=0.5, linewidths=0)
         ax.plot(xs, [np.mean([v[index] for v in LEARNING[x]]) for x in xs], color=colour, marker=marker,
+                linestyle="-" if index == 0 else "--",
                 markersize=3.5, label=name)
     ax.set_xticks(xs)
     ax.set_xticklabels([f"{x}%" for x in xs])
     ax.set_xlim(15, 108)
     ax.set_ylim(0.3, 0.45)
-    ax.set_xlabel("share of the training days used (ACRAS2-8)")
+    ax.set_xlabel("training days used (ACRAS2-8)")
     ax.set_ylabel("validation score")
     ax.legend(frameon=False, loc="lower right")
-    fig.tight_layout(pad=0.3)
-    fig.savefig(OUT / "learning.pdf")
-    plt.close(fig)
+    ax.grid(axis="y", color="0.9", linewidth=.5)
+    fig.tight_layout(pad=0.6)
+    if save:
+        fig.savefig(OUT / "learning.pdf")
+        plt.close(fig)
+    return fig
 
 
 # The best network of each station, trained on that station alone, and its dataset.
@@ -127,14 +147,17 @@ BEST_PER_STATION = {
 
 
 def figure_detection() -> None:
-    """Recall against false alarms per hour, every threshold, on the whole validation set.
+    """Recall against sampled false-positive seconds on whole validation sets.
 
     Recall: share of the positive validation seconds scored above the threshold.
     False positives: the number of negative validation seconds above the threshold (a count,
     not a rate). The negatives are the sampled ones of the dataset (near, aircraft, random,
     quiet), not every second of the period.
     """
-    bands = ((0, 2000, "0-2 km", GREEN), (2000, 3000, "2-3 km", BLUE), (3000, 5000, "3-5 km", RED))
+    from score_by_station import load_validation
+
+    bands = ((0, 2000, "0-2 km", GREEN, "-"), (2000, 3000, "2-3 km", BLUE, "--"),
+             (3000, 5000, "3-5 km", RED, ":"))
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.6), sharey=True)
     handles = {}
     for ax, (station, (dataset, run)) in zip(axes, BEST_PER_STATION.items()):
@@ -144,10 +167,10 @@ def figure_detection() -> None:
         cut = np.unique(np.quantile(logits, np.linspace(0.0, 1.0, 600)))
         alarms = np.array([(negative > c).sum() for c in cut])  # false positives (seconds)
         ranges = rows["min_range_m"].to_numpy()
-        for low, high, name, colour in bands:
+        for low, high, name, colour, line_style in bands:
             in_band = (labels == 1) & (ranges > low) & (ranges <= high)
             recall = np.array([(logits[in_band] > c).mean() for c in cut])
-            handles[name], = ax.plot(alarms, recall, color=colour, linewidth=0.8)
+            handles[name], = ax.plot(alarms, recall, color=colour, linewidth=1, linestyle=line_style)
         recall = np.array([(positive > c).mean() for c in cut])
         handles["all distances"], = ax.plot(alarms, recall, color="black", linewidth=1.6)
         handles["threshold chosen on validation"] = ax.scatter(
@@ -164,13 +187,82 @@ def figure_detection() -> None:
     plt.close(fig)
 
 
+def restyle_detection(path: Path) -> None:
+    """Keep the existing vector curves exact when original scores are absent.
+
+    Optional presentation dependency: PyMuPDF. Only RGB stroke/fill operators
+    and band-specific dash styles change; vector geometry and text are checked.
+    This is a restyle of the original plot, not a reconstruction of scores.
+    """
+    import re
+    import pymupdf
+
+    colours = {
+        (0, 114, 178): (BLUE, "[3 2] 0 d"),
+        (0, 158, 115): (GREEN, "[] 0 d"),
+        (213, 94, 0): (RED, "[1 2] 0 d"),
+        # Allow rerunning the restyle on an already styled PDF.
+        tuple(bytes.fromhex(BLUE[1:])): (BLUE, "[3 2] 0 d"),
+        tuple(bytes.fromhex(GREEN[1:])): (GREEN, "[] 0 d"),
+        tuple(bytes.fromhex(RED[1:])): (RED, "[1 2] 0 d"),
+    }
+    document = pymupdf.open(path)
+    geometry = [[(d["items"], d["rect"], d["type"], d["width"]) for d in page.get_drawings()] for page in document]
+    text = [page.get_text() for page in document]
+    operator = re.compile(rb"(?<![\w.])([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+(RG|rg)\b")
+    changes = 0
+
+    def recolour(match):
+        nonlocal changes
+        rgb = tuple(round(float(match[i]) * 255) for i in (1, 2, 3))
+        if rgb not in colours:
+            return match[0]
+        colour, dash = colours[rgb]
+        values = tuple(v / 255 for v in bytes.fromhex(colour[1:]))
+        changes += 1
+        result = (" ".join(f"{v:.9f}" for v in values) + " " + match[4].decode()).encode()
+        if match[4] == b"RG":
+            result += b"\n" + dash.encode()
+        return result
+
+    for page in document:
+        for xref in page.get_contents():
+            styled = operator.sub(recolour, document.xref_stream(xref))
+            # Matplotlib's legend reuses one graphics state: restore solid
+            # black when a coloured band is followed by the all-distance key.
+            styled = re.sub(rb"(?<![\d.])0(?:\.0+)?\s+G\b", b"0 G [] 0 d", styled)
+            document.update_stream(xref, styled)
+    if not changes:
+        raise ValueError("No expected band colours found; original PDF was not overwritten")
+    temporary = path.with_suffix(".restyled.pdf")
+    document.save(temporary, garbage=4, deflate=True)
+    document.close()
+    with pymupdf.open(temporary) as checked:
+        checked_geometry = [[(d["items"], d["rect"], d["type"], d["width"]) for d in page.get_drawings()] for page in checked]
+        if geometry != checked_geometry or text != [page.get_text() for page in checked]:
+            raise ValueError("Vector coordinates or text changed; original PDF was not overwritten")
+    temporary.replace(path)
+    print(f"restyled {path.name}: {changes} colour operators; all vector coordinates and text preserved")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--figures", nargs="*", choices=("distance", "learning", "detection"),
+                        default=["distance", "learning"], help="default: recorded aggregate figures only")
+    parser.add_argument("--restyle-detection", action="store_true", help="restyle existing vector PDF; needs optional PyMuPDF")
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    rows, _, _ = load_validation(POOLED_DATASET, POOLED_RUN)
-    figure_distance(passes_per_band(rows))
-    figure_learning()
-    figure_detection()
-    print(f"wrote {sorted(p.name for p in OUT.glob('*.pdf'))} in {OUT}")
+    for name in args.figures:
+        if name == "detection":
+            needed = [p for dataset, run in BEST_PER_STATION.values()
+                      for p in (dataset / "rows.parquet", run / "val_scores.npz", run / "split.json", run / "test_metrics.json")]
+            missing = [p.name for p in needed if not p.is_file()]
+            if missing:
+                parser.error("Cannot regenerate detection: missing saved artifacts: " + ", ".join(sorted(set(missing))))
+        globals()[f"figure_{name}"]()
+        print(f"wrote {name}.pdf from {'saved validation scores' if name == 'detection' else 'recorded summaries'}")
+    if args.restyle_detection:
+        restyle_detection(OUT / "detection.pdf")
 
 
 if __name__ == "__main__":

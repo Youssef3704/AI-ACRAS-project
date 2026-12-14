@@ -1,0 +1,250 @@
+{
+  "provenance": {
+    "baseline_source": "Teammate-provided baseline_explanation.md, 13 December 2026 (kept locally under docs/ and ignored by Git)",
+    "network_source": "Locally committed artifacts at a5f987991a1a876bec0a81a4cd83d01fa76e44e7; validation recomputed by scripts/audit_report_evidence.py; analysis/verified_run_summaries.json",
+    "status": "Classical baseline and historical exploration summaries are reported, not independently reproduced. Standalone neural validation metrics are recomputed from locally committed predictions; existing test JSON is read, not rescored. Raw acoustic files and dataset row indices remain unavailable.",
+    "comparison": "Independent baseline rebuild at ACRAS2-8; 64 of 68 validation days overlap earlier network runs. Rows and training filters differ. No baseline test evaluation is reported."
+  },
+  "baseline_dataset": {
+    "station": "ACRAS2-8",
+    "rows": 692122,
+    "days": 449,
+    "positive_fraction": 0.161,
+    "train_rows": 450317,
+    "validation_rows": 150597,
+    "validation_prevalence": 0.171,
+    "validation_start": "2026-07-25",
+    "validation_end": "2026-09-30"
+  },
+  "baselines": [
+    {
+      "model": "Loudness only",
+      "key": "loudness",
+      "no_weather": true,
+      "ap": 0.206,
+      "auc": 0.562
+    },
+    {
+      "model": "Logistic, 42 features",
+      "key": "logistic",
+      "no_weather": true,
+      "ap": 0.309,
+      "auc": 0.633
+    },
+    {
+      "model": "Boosting, 42 features",
+      "key": "boosting",
+      "no_weather": true,
+      "ap": 0.342,
+      "auc": 0.645
+    },
+    {
+      "model": "Boosting + weather",
+      "key": "boosting",
+      "no_weather": false,
+      "ap": 0.311,
+      "auc": 0.628
+    }
+  ],
+  "network_acras2": {
+    "run": "acras2-8_vlfspec_60s_job5267939",
+    "ap": 0.39835120724772244,
+    "auc": 0.6965741768243288,
+    "best_f1": 0.3865975591824732,
+    "test_ap": 0.3683528254480405,
+    "test_auc": 0.7005418661633382,
+    "source": "analysis/verified_run_summaries.json"
+  },
+  "boosting_recall_at_fpr_0_10": {
+    "0–2 km": 0.72,
+    "2–3 km": 0.22,
+    "3–4 km": 0.28,
+    "4–5 km": 0.29
+  },
+  "source_structure": {
+    "source": "src/acras/dataset_preparation/dataset.py and docs/report_notes.md, feature-availability checks",
+    "series_bins": {
+      "LF spectrum": 801,
+      "LF azimuth": 180,
+      "LF elevation": 45,
+      "VLF spectrum": 200,
+      "VLF azimuth": 180,
+      "VLF elevation": 45
+    },
+    "vlf_direction_checks": {
+      "ACRAS1-8": "populated in checked samples",
+      "ACRAS2-8": "all zero in checked samples"
+    },
+    "acoustic_cadence_seconds": 1,
+    "weather_cadence_seconds": 900,
+    "note": "Widths and cadence are structural facts; zero/populated are spot checks, not completeness or uptime rates."
+  },
+  "traffic_summary": {
+    "source": "docs/report_notes.md: Traffic near ACRAS2-8, 7 Dec 2025 – 7 Dec 2026 (from the flight table)",
+    "station": "ACRAS2-8",
+    "period": [
+      "2025-12-07",
+      "2026-12-07"
+    ],
+    "pass_gap_seconds": 300,
+    "groups": [
+      {
+        "group": "Helicopters",
+        "passes_5km": 639,
+        "distinct_aircraft": 61
+      },
+      {
+        "group": "Airliners",
+        "passes_5km": 70189,
+        "distinct_aircraft": 4107
+      },
+      {
+        "group": "Small aircraft",
+        "passes_5km": 16580,
+        "distinct_aircraft": 1765
+      }
+    ],
+    "note": "Historical tracked-flight summary; 5-minute track gaps differ from the 60-second labelled-stretch definition. No acoustic audibility claim."
+  },
+  "dataset_summaries": {
+    "source": "Original builds: saved run manifests in local Git commit a5f9879. Independent baseline rebuild: teammate summary only.",
+    "builds": [
+      {
+        "build": "ACRAS2-8, original",
+        "rows": 687543,
+        "positive_percent": 16.1,
+        "days": 446,
+        "positive_rows": 110499,
+        "provenance": "saved run manifest at a5f9879"
+      },
+      {
+        "build": "ACRAS1-8, original",
+        "rows": 1030646,
+        "positive_percent": 16.3,
+        "positive_rows": 168032,
+        "days": 485,
+        "provenance": "saved run manifest at a5f9879"
+      },
+      {
+        "build": "ACRAS2-8, baseline rebuild",
+        "rows": 692122,
+        "positive_percent": 16.1,
+        "days": 449,
+        "provenance": "teammate baseline explanation"
+      }
+    ],
+    "acras2_pools": {
+      "Positive": 110499,
+      "Near helicopter": 202547,
+      "Other aircraft": 160996,
+      "Random": 164810,
+      "Quiet day": 48691
+    },
+    "note": "Positive percentages are rounded as reported; no exact ACRAS1-8 positive count is inferred."
+  },
+  "positive_distance_summary": {
+    "source": "docs/report_notes.md, section 1, ACRAS2-8 positive-row distances (whole build)",
+    "bands": [
+      "0–1.5",
+      "1.5–2",
+      "2–3",
+      "3–4",
+      "4–5"
+    ],
+    "percent": [
+      1.0,
+      3.3,
+      16.1,
+      35.3,
+      44.4
+    ],
+    "note": "Reported rounded percentages sum to 100.1%; not normalised or treated as validation-only counts."
+  },
+  "type_summary": {
+    "source": "Positive-row counts verified against pooled manifest at a5f9879; distinct aircraft/pass counts remain from docs/report_notes.md.",
+    "aircraft": 94,
+    "types": 16,
+    "top_eight": [
+      {
+        "type": "EC45",
+        "positive_rows": 136949,
+        "aircraft": 21,
+        "passes": 892
+      },
+      {
+        "type": "AS50",
+        "positive_rows": 49642,
+        "aircraft": 27,
+        "passes": 315
+      },
+      {
+        "type": "B429",
+        "positive_rows": 31994,
+        "aircraft": 7,
+        "passes": 197
+      },
+      {
+        "type": "A109",
+        "positive_rows": 16150,
+        "aircraft": 4,
+        "passes": 86
+      },
+      {
+        "type": "A139",
+        "positive_rows": 6729,
+        "aircraft": 3,
+        "passes": 56
+      },
+      {
+        "type": "G2CA",
+        "positive_rows": 6554,
+        "aircraft": 1,
+        "passes": 47
+      },
+      {
+        "type": "B407",
+        "positive_rows": 6444,
+        "aircraft": 4,
+        "passes": 42
+      },
+      {
+        "type": "AS32",
+        "positive_rows": 6208,
+        "aircraft": 13,
+        "passes": 53
+      }
+    ],
+    "note": "Top eight only; the two-station dataset differs from the single-station baseline build. Separate type/identity lists are not paired."
+  },
+  "condition_summary": {
+    "source": "docs/report_notes.md: False alarm analysis, run 5267939, validation",
+    "groups": [
+      {
+        "condition": "Quietest fifth",
+        "auc": 0.782
+      },
+      {
+        "condition": "Loudest fifth",
+        "auc": 0.626
+      },
+      {
+        "condition": "Calm third",
+        "auc": 0.742
+      },
+      {
+        "condition": "Windy third",
+        "auc": 0.641
+      }
+    ],
+    "note": "Post-hoc observational strata, not controlled causal effects; loudness includes helicopter sound. These were not early pre-model measurements."
+  },
+  "network_acras1": {
+    "run": "acras1-8_vlfspec_60s_job5271228",
+    "ap": 0.5664854603925036,
+    "auc": 0.742371309212093,
+    "best_f1": 0.5283896788468422,
+    "test_ap": 0.5403593630197829,
+    "test_auc": 0.76170569719871,
+    "source": "analysis/verified_run_summaries.json"
+  }
+}

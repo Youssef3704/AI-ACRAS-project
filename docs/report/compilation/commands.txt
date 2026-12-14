@@ -1,0 +1,4 @@
+/private/tmp/acras-standard-tex/TinyTeX/bin/universal-darwin/pdflatex -interaction=nonstopmode -halt-on-error -file-line-error -no-shell-escape -output-directory=/Users/youssefmasmoudi/Desktop/AI-ACRAS-project/build/report-bibtex-3n82hbv3 report.tex
+/private/tmp/acras-standard-tex/TinyTeX/bin/universal-darwin/bibtex report
+/private/tmp/acras-standard-tex/TinyTeX/bin/universal-darwin/pdflatex -interaction=nonstopmode -halt-on-error -file-line-error -no-shell-escape -output-directory=/Users/youssefmasmoudi/Desktop/AI-ACRAS-project/build/report-bibtex-3n82hbv3 report.tex
+/private/tmp/acras-standard-tex/TinyTeX/bin/universal-darwin/pdflatex -interaction=nonstopmode -halt-on-error -file-line-error -no-shell-escape -output-directory=/Users/youssefmasmoudi/Desktop/AI-ACRAS-project/build/report-bibtex-3n82hbv3 report.tex
