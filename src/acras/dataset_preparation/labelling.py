@@ -465,6 +465,9 @@ def _track_altitude(frame: "pd.DataFrame", spec: LabelSpec):
     altitude = geo if geo is not None else baro
     if geo is not None and baro is not None:
         altitude = geo.fillna(baro)
+    # A window whose rows all lack altitude (parked aircraft at night) loads
+    # as an all-None object column, which `interpolate` refuses.
+    altitude = altitude.astype("float64")
     altitude = (
         altitude.groupby(frame["icao24"])
         .transform(lambda s: s.interpolate(limit_direction="both"))

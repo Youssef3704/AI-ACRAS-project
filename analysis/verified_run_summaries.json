@@ -1,0 +1,341 @@
+{
+  "source_commit": "a5f987991a1a876bec0a81a4cd83d01fa76e44e7",
+  "method": "Validation metrics recomputed from locally committed logits/labels; test metrics read from existing JSON, not rescored. No model inference or training.",
+  "runs": {
+    "ACRAS2-8": {
+      "run": "acras2-8_vlfspec_60s_job5267939",
+      "artifact_path": "data/runs/acras2-8_vlfspec_60s_job5267939",
+      "dataset": "detection-acras2-8-v3",
+      "period": {
+        "start": "2025-08-07T00:00:00+00:00",
+        "end": "2026-12-07T00:00:00+00:00"
+      },
+      "counts": {
+        "rows": 687543,
+        "positive": 110499,
+        "segments": 19227,
+        "group_days": 446,
+        "by_source": {
+          "near": 202547,
+          "random": 164810,
+          "aircraft": 160996,
+          "positive": 110499,
+          "quiet": 48691
+        },
+        "by_type": {
+          "EC45": 61119,
+          "AS50": 15361,
+          "R66": 1233,
+          "EC30": 768,
+          "B505": 615,
+          "AS32": 2574,
+          "A109": 7325,
+          "A139": 2417,
+          "B429": 13007,
+          "EC35": 1307,
+          "B407": 2756,
+          "G2CA": 1516,
+          "H47": 135,
+          "A119": 272,
+          "AS55": 244
+        }
+      },
+      "frames": {
+        "count": 2102161,
+        "bytes": 6100471222
+      },
+      "split": {
+        "days": {
+          "test": {
+            "count": 67,
+            "first": "2026-09-27",
+            "last": "2026-12-06"
+          },
+          "train": {
+            "count": 311,
+            "first": "2025-08-07",
+            "last": "2026-07-20"
+          },
+          "val": {
+            "count": 67,
+            "first": "2026-07-22",
+            "last": "2026-09-26"
+          }
+        },
+        "embargo_days": 1,
+        "unassigned_observed_days": 1
+      },
+      "validation": {
+        "rows": 143285,
+        "positive": 24480,
+        "negative": 118805,
+        "auc": 0.6965741768243288,
+        "ap": 0.39835120724772244,
+        "best_f1": {
+          "threshold_logit": -0.1667478084564209,
+          "comparison": ">=",
+          "tp": 10517,
+          "fp": 19411,
+          "precision": 0.3514100507885592,
+          "recall": 0.4296160130718954,
+          "f1": 0.3865975591824732,
+          "fpr": 0.16338537940322376
+        },
+        "original_plot_strict_threshold": {
+          "threshold_logit": -0.1667478084564209,
+          "comparison": ">",
+          "tp": 10516,
+          "fp": 19411,
+          "precision": 0.3513883783874094,
+          "recall": 0.4295751633986928,
+          "f1": 0.3865679048651828,
+          "fpr": 0.16338537940322376
+        },
+        "rounded_threshold": {
+          "threshold_logit": -0.17,
+          "comparison": ">=",
+          "tp": 10551,
+          "fp": 19594,
+          "precision": 0.35000829324929505,
+          "recall": 0.43100490196078434,
+          "f1": 0.3863066361556064,
+          "fpr": 0.16492571861453642
+        }
+      },
+      "test_reported_json": {
+        "auc": 0.7005418661633382,
+        "ap": 0.3683528254480405,
+        "rows": 93799
+      },
+      "checkpoint": {
+        "epoch": 8,
+        "history_seconds": 60,
+        "parameter_count": 57249
+      }
+    },
+    "ACRAS1-8": {
+      "run": "acras1-8_vlfspec_60s_job5271228",
+      "artifact_path": "data/runs/acras1-8_vlfspec_60s_job5271228",
+      "dataset": "detection-acras1-8-v1",
+      "period": {
+        "start": "2025-08-07T00:00:00+00:00",
+        "end": "2026-12-07T00:00:00+00:00"
+      },
+      "counts": {
+        "rows": 1030646,
+        "positive": 168032,
+        "segments": 27130,
+        "group_days": 485,
+        "by_source": {
+          "near": 324378,
+          "random": 250715,
+          "aircraft": 246760,
+          "positive": 168032,
+          "quiet": 40761
+        },
+        "by_type": {
+          "EC45": 75830,
+          "AS50": 34281,
+          "R66": 4288,
+          "EC30": 2979,
+          "B505": 2500,
+          "AS32": 3634,
+          "A109": 8825,
+          "A139": 4312,
+          "B429": 18987,
+          "GAZL": 57,
+          "EC35": 2952,
+          "B407": 3688,
+          "G2CA": 5038,
+          "H47": 345,
+          "A119": 444,
+          "AS55": 244
+        }
+      },
+      "frames": {
+        "count": 3174876,
+        "bytes": 9213490152
+      },
+      "split": {
+        "days": {
+          "test": {
+            "count": 73,
+            "first": "2026-09-24",
+            "last": "2026-12-06"
+          },
+          "train": {
+            "count": 339,
+            "first": "2025-08-07",
+            "last": "2026-07-12"
+          },
+          "val": {
+            "count": 72,
+            "first": "2026-07-14",
+            "last": "2026-09-23"
+          }
+        },
+        "embargo_days": 1,
+        "unassigned_observed_days": 1
+      },
+      "validation": {
+        "rows": 231477,
+        "positive": 38553,
+        "negative": 192924,
+        "auc": 0.742371309212093,
+        "ap": 0.5664854603925036,
+        "best_f1": {
+          "threshold_logit": -0.12684234976768494,
+          "comparison": ">=",
+          "tp": 16239,
+          "fp": 6674,
+          "precision": 0.7087243049797058,
+          "recall": 0.4212123570150183,
+          "f1": 0.5283896788468422,
+          "fpr": 0.03459393336236031
+        },
+        "original_plot_strict_threshold": {
+          "threshold_logit": -0.12684234976768494,
+          "comparison": ">",
+          "tp": 16238,
+          "fp": 6674,
+          "precision": 0.708711592178771,
+          "recall": 0.4211864186963401,
+          "f1": 0.528365736598064,
+          "fpr": 0.03459393336236031
+        },
+        "rounded_threshold": {
+          "threshold_logit": -0.13,
+          "comparison": ">=",
+          "tp": 16242,
+          "fp": 6696,
+          "precision": 0.7080826575987444,
+          "recall": 0.42129017197105284,
+          "f1": 0.5282724301117236,
+          "fpr": 0.034707967904459784
+        }
+      },
+      "test_reported_json": {
+        "auc": 0.76170569719871,
+        "ap": 0.5403593630197829,
+        "rows": 143264
+      },
+      "checkpoint": {
+        "epoch": 2,
+        "history_seconds": 60,
+        "parameter_count": 57249
+      }
+    },
+    "pooled": {
+      "run": "pooled_vlfspec_60s_job5273697",
+      "artifact_path": "data/runs/pooled_vlfspec_60s_job5273697",
+      "dataset": "detection-pooled-v1",
+      "period": {
+        "start": "2025-08-07T00:00:00+00:00",
+        "end": "2026-12-07T00:00:00+00:00"
+      },
+      "counts": {
+        "rows": 1718249,
+        "positive": 278531,
+        "segments": 46360,
+        "group_days": 487,
+        "by_source": {
+          "near": 526925,
+          "random": 415545,
+          "aircraft": 407796,
+          "positive": 278531,
+          "quiet": 89452
+        },
+        "by_type": {
+          "EC45": 136949,
+          "AS50": 49642,
+          "R66": 5521,
+          "EC30": 3747,
+          "B505": 3115,
+          "AS32": 6208,
+          "A109": 16150,
+          "A139": 6729,
+          "B429": 31994,
+          "EC35": 4259,
+          "B407": 6444,
+          "G2CA": 6554,
+          "H47": 480,
+          "A119": 716,
+          "AS55": 488,
+          "GAZL": 57
+        }
+      },
+      "frames": {
+        "count": 5277274,
+        "bytes": 15314649148
+      },
+      "split": {
+        "days": {
+          "test": {
+            "count": 73,
+            "first": "2026-09-25",
+            "last": "2026-12-06"
+          },
+          "train": {
+            "count": 340,
+            "first": "2025-08-07",
+            "last": "2026-07-12"
+          },
+          "val": {
+            "count": 73,
+            "first": "2026-07-14",
+            "last": "2026-09-24"
+          }
+        },
+        "embargo_days": 1,
+        "unassigned_observed_days": 1
+      },
+      "validation": {
+        "rows": 380878,
+        "positive": 64025,
+        "negative": 316853,
+        "auc": 0.7244999255681608,
+        "ap": 0.5076701281785833,
+        "best_f1": {
+          "threshold_logit": 0.20569051802158356,
+          "comparison": ">=",
+          "tp": 24931,
+          "fp": 16956,
+          "precision": 0.5951966003772053,
+          "recall": 0.38939476766887937,
+          "f1": 0.4707870685097062,
+          "fpr": 0.053513774526357645
+        },
+        "original_plot_strict_threshold": {
+          "threshold_logit": 0.20569051802158356,
+          "comparison": ">",
+          "tp": 24930,
+          "fp": 16956,
+          "precision": 0.5951869359690589,
+          "recall": 0.38937914877001173,
+          "f1": 0.4707726298495907,
+          "fpr": 0.053513774526357645
+        },
+        "rounded_threshold": {
+          "threshold_logit": 0.21,
+          "comparison": ">=",
+          "tp": 24898,
+          "fp": 16872,
+          "precision": 0.5960737371319128,
+          "recall": 0.3888793440062476,
+          "f1": 0.4706838697480977,
+          "fpr": 0.053248667363098974
+        }
+      },
+      "test_reported_json": {
+        "auc": 0.7350797499668893,
+        "ap": 0.47696431865523214,
+        "rows": 247652
+      },
+      "checkpoint": {
+        "epoch": 2,
+        "history_seconds": 60,
+        "parameter_count": 57249
+      }
+    }
+  }
+}

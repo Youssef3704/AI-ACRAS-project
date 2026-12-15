@@ -719,3 +719,30 @@ Consequences to state:
   analysis worth doing if there is time, with the same small-numbers warning).
 - A type model would need many more passes of each type, which the ADS-B-labelled
   traffic around Geneva does not provide.
+
+## Saved-artifact audit corrections — 14 December 2026
+
+Local commit `a5f9879` contains run manifests, checkpoints, splits, validation
+scores and existing test metrics, although those directories are absent from
+the active `baseline` worktree. `scripts/audit_report_evidence.py` reads these
+objects without fetching, checking out another branch, running inference or
+training. Aggregates are recorded in `analysis/verified_run_summaries.json`.
+
+- Run 5271228 (ACRAS1-8): saved validation AUC is **0.742371**, not the 0.745
+  quoted in the earlier station/pooling summaries; AP 0.566485 and best F1
+  0.528390 are confirmed. Use 0.742 for this standalone run. The station-specific
+  pooled values still require row indices for independent reconstruction.
+- Run 5267939 (ACRAS2-8): both false-positive counts are reproduced on the
+  same saved scores. The exact selected threshold −0.1667478084564209 gives
+  **19,411** negative seconds, while rounded −0.17 gives **19,594**. These are
+  seconds, not separate alarm events. The figure's strict `>` versus the
+  best-F1 calculation's `>=` changes one true positive at the exact threshold,
+  with no change in false positives.
+- The ACRAS1-8 manifest confirms 1,030,646 rows, 168,032 positives, 485 observed
+  days and 3,174,876 frames. ACRAS2-8 counts are confirmed against its manifest.
+  Its split assigns 311 + 67 + 67 = 445 of 446 observed days, consistent with
+  one embargoed training day. Exact assignment of the reported 2,986 omitted
+  rows still requires the missing row index.
+- Original experiment notes above are retained as a historical record. New
+  report and notebook tables use the audited standalone metrics and clearly
+  distinguish source-file verification from summary-only evidence.
