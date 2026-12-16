@@ -126,9 +126,9 @@ def baseline_results(project: Path) -> pd.DataFrame:
     records = []
     for result in reported_results()["baselines"]:
         result = result.copy()
-        suffix = "-no-weather" if result["no_weather"] else ""
-        path = project / "data" / "runs" / f"baseline-my-full{suffix}" / "metrics.json"
-        result["provenance"] = "teammate summary; metric file unavailable"
+        suffix = "-noweather" if result["no_weather"] else ""
+        path = project / "data" / "runs" / f"baseline-acras2-8-v3{suffix}" / "metrics.json"
+        result["provenance"] = "analysis/reported_results.json"
         if path.is_file():
             metrics = json.loads(path.read_text())
             if metrics["settings"]["no_weather"] != result["no_weather"]:

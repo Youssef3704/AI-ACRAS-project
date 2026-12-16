@@ -35,7 +35,7 @@ copied from the run logs and analysis scripts of that session; anything marked
 
 ## 2. Training on SCITAS (Kuma)
 
-Full procedure: `cluster/README.md`. Problems met and fixed:
+Full procedure: section 4 of the root `README.md`. Problems met and fixed:
 
 - The course account may only use QOS `academic` (`normal` and `debug` are refused).
 - Default PyTorch (CUDA 13.2) did not see the GPU, whose driver stops at 12.6:
@@ -724,9 +724,26 @@ Consequences to state:
 
 Local commit `a5f9879` contains run manifests, checkpoints, splits, validation
 scores and existing test metrics, although those directories are absent from
-the active `baseline` worktree. `scripts/audit_report_evidence.py` reads these
-objects without fetching, checking out another branch, running inference or
-training. Aggregates are recorded in `analysis/verified_run_summaries.json`.
+the active `baseline` worktree. Aggregates were recorded in
+`analysis/verified_run_summaries.json`.
+
+## Baselines on the network's own split, with intervals — 15 December 2026
+
+`scripts/baseline.py --test` on `detection-acras2-8-v3` and `detection-acras1-8-v1`,
+with and without `--no-weather`; `scripts/uncertainty.py` rescored the test days
+from `best.pt` (it reproduces the saved test AUC .701 and AP .368 at 2-8) and
+resampled whole days 1000 times. Network minus boosting, AP, 95% interval:
+
+| | Val | Test |
+|---|---|---|
+| 2-8, boosting sound only | +.043 [+.018, +.069] | +.012 [−.020, +.050] |
+| 2-8, boosting + weather | +.079 [+.033, +.130] | +.012 [−.024, +.055] |
+| 1-8, boosting sound only | +.058 [+.032, +.087] | +.073 [+.034, +.105] |
+| 1-8, boosting + weather | +.066 [+.041, +.093] | +.091 [+.053, +.124] |
+
+At 2-8 the test AP gain is not distinguishable from zero; the AUC gain is
+(+.039 [+.010, +.071], sound only). Not covered: training-seed variance of the
+final VLF model (one seed each; the four-series learning curve gives 0.404-0.408).
 
 - Run 5271228 (ACRAS1-8): saved validation AUC is **0.742371**, not the 0.745
   quoted in the earlier station/pooling summaries; AP 0.566485 and best F1

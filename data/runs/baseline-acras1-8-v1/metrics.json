@@ -1,0 +1,375 @@
+{
+  "settings": {
+    "dataset": "data/datasets/detection-acras1-8-v1",
+    "no_weather": false,
+    "features": [
+      "loudness_now",
+      "lf_band_0_now",
+      "lf_band_1_now",
+      "lf_band_2_now",
+      "lf_band_3_now",
+      "lf_band_4_now",
+      "lf_band_5_now",
+      "lf_band_6_now",
+      "lf_band_7_now",
+      "lf_band_8_now",
+      "lf_band_9_now",
+      "vlf_band_0_now",
+      "vlf_band_1_now",
+      "vlf_band_2_now",
+      "vlf_band_3_now",
+      "lf_300_700hz_now",
+      "vlf_10_25hz_now",
+      "lf_peakiness_now",
+      "vlf_peakiness_now",
+      "azimuth_peak_now",
+      "elevation_peak_now",
+      "loudness_rise",
+      "lf_band_0_rise",
+      "lf_band_1_rise",
+      "lf_band_2_rise",
+      "lf_band_3_rise",
+      "lf_band_4_rise",
+      "lf_band_5_rise",
+      "lf_band_6_rise",
+      "lf_band_7_rise",
+      "lf_band_8_rise",
+      "lf_band_9_rise",
+      "vlf_band_0_rise",
+      "vlf_band_1_rise",
+      "vlf_band_2_rise",
+      "vlf_band_3_rise",
+      "lf_300_700hz_rise",
+      "vlf_10_25hz_rise",
+      "lf_peakiness_rise",
+      "vlf_peakiness_rise",
+      "azimuth_peak_rise",
+      "elevation_peak_rise",
+      "temperature_2m",
+      "apparent_temperature",
+      "relative_humidity_2m",
+      "pressure_msl",
+      "surface_pressure",
+      "wind_speed_10m",
+      "wind_gusts_10m",
+      "wind_direction_10m",
+      "precipitation",
+      "rain",
+      "snowfall",
+      "cloud_cover",
+      "is_day"
+    ]
+  },
+  "loudness": {
+    "train": {
+      "auc": 0.61125870224394,
+      "ap": 0.2662458519697725,
+      "precision": 0.2509872585728524,
+      "recall": 0.4411856621999148,
+      "by_source": {
+        "positive": {
+          "rows": 105595,
+          "predicted_positive": 0.4411856621999148
+        },
+        "near": {
+          "rows": 205952,
+          "predicted_positive": 0.1883205795525171
+        },
+        "aircraft": {
+          "rows": 153180,
+          "predicted_positive": 0.4129455542499021
+        },
+        "random": {
+          "rows": 156200,
+          "predicted_positive": 0.1935851472471191
+        },
+        "quiet": {
+          "rows": 28722,
+          "predicted_positive": 0.23501148945059536
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.6846244593000393,
+        "2-3 km": 0.23020158387329015,
+        "3-4 km": 0.13173940044035454,
+        "4-5 km": 0.11272558386411889
+      }
+    },
+    "val": {
+      "auc": 0.586716277614931,
+      "ap": 0.23089574495262882,
+      "precision": 0.2309570794277257,
+      "recall": 0.24286047778383005,
+      "by_source": {
+        "positive": {
+          "rows": 38553,
+          "predicted_positive": 0.24286047778383005
+        },
+        "near": {
+          "rows": 72333,
+          "predicted_positive": 0.09825390900418896
+        },
+        "aircraft": {
+          "rows": 56977,
+          "predicted_positive": 0.3100549344472331
+        },
+        "random": {
+          "rows": 58034,
+          "predicted_positive": 0.10140607230244339
+        },
+        "quiet": {
+          "rows": 5580,
+          "predicted_positive": 0.09301075268817205
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.6701235657546337,
+        "2-3 km": 0.15993687923512484,
+        "3-4 km": 0.09555100072341452,
+        "4-5 km": 0.058258258258258255
+      }
+    },
+    "test": {
+      "auc": 0.5479908903456704,
+      "ap": 0.20390116358698276,
+      "precision": 0.1885729875090126,
+      "recall": 0.4242809540512101,
+      "by_source": {
+        "positive": {
+          "rows": 22808,
+          "predicted_positive": 0.4242809540512101
+        },
+        "near": {
+          "rows": 43961,
+          "predicted_positive": 0.2905302427151339
+        },
+        "aircraft": {
+          "rows": 35089,
+          "predicted_positive": 0.4926330188948103
+        },
+        "random": {
+          "rows": 34947,
+          "predicted_positive": 0.26897873923369675
+        },
+        "quiet": {
+          "rows": 6459,
+          "predicted_positive": 0.33782319244465087
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.6689566337483899,
+        "2-3 km": 0.15777439024390244,
+        "3-4 km": 0.08840596199795199,
+        "4-5 km": 0.08568767463520646
+      }
+    }
+  },
+  "logistic": {
+    "train": {
+      "auc": 0.7903597678431638,
+      "ap": 0.579599816751973,
+      "precision": 0.41871936738921733,
+      "recall": 0.6278232870874568,
+      "by_source": {
+        "positive": {
+          "rows": 105595,
+          "predicted_positive": 0.6278232870874568
+        },
+        "near": {
+          "rows": 205952,
+          "predicted_positive": 0.17694899782473586
+        },
+        "aircraft": {
+          "rows": 153180,
+          "predicted_positive": 0.17761457109283196
+        },
+        "random": {
+          "rows": 156200,
+          "predicted_positive": 0.1623943661971831
+        },
+        "quiet": {
+          "rows": 28722,
+          "predicted_positive": 0.10504143165517722
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.9561260603336891,
+        "2-3 km": 0.722597192224622,
+        "3-4 km": 0.4330435273527917,
+        "4-5 km": 0.33144240976645434
+      }
+    },
+    "val": {
+      "auc": 0.6936418704541454,
+      "ap": 0.4720350391279495,
+      "precision": 0.3715683609676543,
+      "recall": 0.4609498612299951,
+      "by_source": {
+        "positive": {
+          "rows": 38553,
+          "predicted_positive": 0.4609498612299951
+        },
+        "near": {
+          "rows": 72333,
+          "predicted_positive": 0.1374199881105443
+        },
+        "aircraft": {
+          "rows": 56977,
+          "predicted_positive": 0.16613721326149147
+        },
+        "random": {
+          "rows": 58034,
+          "predicted_positive": 0.16343867388082847
+        },
+        "quiet": {
+          "rows": 5580,
+          "predicted_positive": 0.20878136200716846
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.9657987643424537,
+        "2-3 km": 0.4841733964540982,
+        "3-4 km": 0.24571979744393538,
+        "4-5 km": 0.29864864864864865
+      }
+    },
+    "test": {
+      "auc": 0.6762358937475685,
+      "ap": 0.3814376686141242,
+      "precision": 0.29286770140428675,
+      "recall": 0.4864521220624342,
+      "by_source": {
+        "positive": {
+          "rows": 22808,
+          "predicted_positive": 0.4864521220624342
+        },
+        "near": {
+          "rows": 43961,
+          "predicted_positive": 0.2358454084301995
+        },
+        "aircraft": {
+          "rows": 35089,
+          "predicted_positive": 0.2347174328137023
+        },
+        "random": {
+          "rows": 34947,
+          "predicted_positive": 0.2110052365009872
+        },
+        "quiet": {
+          "rows": 6459,
+          "predicted_positive": 0.1255612323889147
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.927007299270073,
+        "2-3 km": 0.4923780487804878,
+        "3-4 km": 0.28660826032540676,
+        "4-5 km": 0.2337783297112698
+      }
+    }
+  },
+  "boosting": {
+    "train": {
+      "auc": 0.9369210481185031,
+      "ap": 0.7866365595720304,
+      "precision": 0.6459499473505032,
+      "recall": 0.7726502201808798,
+      "by_source": {
+        "positive": {
+          "rows": 105595,
+          "predicted_positive": 0.7726502201808798
+        },
+        "near": {
+          "rows": 205952,
+          "predicted_positive": 0.11822172156619018
+        },
+        "aircraft": {
+          "rows": 153180,
+          "predicted_positive": 0.07018540279409845
+        },
+        "random": {
+          "rows": 156200,
+          "predicted_positive": 0.05632522407170294
+        },
+        "quiet": {
+          "rows": 28722,
+          "predicted_positive": 0.028619176937539167
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.9914611538677602,
+        "2-3 km": 0.9231911447084233,
+        "3-4 km": 0.7801332354767685,
+        "4-5 km": 0.6416202229299363
+      }
+    },
+    "val": {
+      "auc": 0.6974544886906362,
+      "ap": 0.5000607302355521,
+      "precision": 0.6065703022339027,
+      "recall": 0.3591938370554821,
+      "by_source": {
+        "positive": {
+          "rows": 38553,
+          "predicted_positive": 0.3591938370554821
+        },
+        "near": {
+          "rows": 72333,
+          "predicted_positive": 0.04085272282360748
+        },
+        "aircraft": {
+          "rows": 56977,
+          "predicted_positive": 0.0542675114519894
+        },
+        "random": {
+          "rows": 58034,
+          "predicted_positive": 0.04685184546989696
+        },
+        "quiet": {
+          "rows": 5580,
+          "predicted_positive": 0.03870967741935484
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.9757281553398058,
+        "2-3 km": 0.47943933908846187,
+        "3-4 km": 0.27230528092597056,
+        "4-5 km": 0.33498498498498497
+      }
+    },
+    "test": {
+      "auc": 0.6877100306861519,
+      "ap": 0.4492695321143487,
+      "precision": 0.5247844118227898,
+      "recall": 0.34952648193616276,
+      "by_source": {
+        "positive": {
+          "rows": 22808,
+          "predicted_positive": 0.34952648193616276
+        },
+        "near": {
+          "rows": 43961,
+          "predicted_positive": 0.06028070335069721
+        },
+        "aircraft": {
+          "rows": 35089,
+          "predicted_positive": 0.059819316594944286
+        },
+        "random": {
+          "rows": 34947,
+          "predicted_positive": 0.0631241594414399
+        },
+        "quiet": {
+          "rows": 6459,
+          "predicted_positive": 0.04087320018578727
+        }
+      },
+      "recall_by_distance": {
+        "0-2 km": 0.9476170030055818,
+        "2-3 km": 0.5268673780487805,
+        "3-4 km": 0.2830811241324383,
+        "4-5 km": 0.25209562247749145
+      }
+    }
+  }
+}
