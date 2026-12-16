@@ -22,7 +22,7 @@ Build: `cd docs/presentation && latexmk -pdf presentation.tex`
 
 **9. Architecture.** Walk left to right and top to bottom. One conv trunk per series, shared over the 60 seconds, so each second becomes a 64-d token. One transformer layer lets seconds see each other. Max over the 16 label-window tokens. Weather gates that vector (multiplicative). Final model: VLF spectrogram only, 57k parameters.
 
-**11. Baselines.** Always positive: AP 0.17. Logistic on 10 band levels: AUC 0.58. 42 features plus boosting: AP 0.34. The network: AP 0.40. Honest note: the boosting run uses a different rebuild, so the 0.06 gap is approximate.
+**11. Baselines.** Always positive: AP 0.17. Loudness alone: AP 0.20. 42 features plus boosting: AP 0.36. The network: AP 0.40, on the same rows. Honest note: the gain over boosting is clear on ACRAS1-8 test (+0.07) but not on ACRAS2-8 test (+0.01, interval -0.02 to +0.05).
 
 **12. Overfitting.** Train loss 0.78 to 0.09, val loss 2.1 to 11.4, best epoch 1. Smaller model, no weather, fewer negatives did not help. Weight decay 1.0 (100x the default) did.
 

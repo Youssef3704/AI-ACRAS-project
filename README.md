@@ -8,7 +8,8 @@ helicopter is within 5 km (slant range) early enough for its sound to be arrivin
 Input: the last 60 s of 1 Hz processed acoustics from an ACRAS station plus the
 current weather. Labels come from ADS-B flight tracks.
 
-The report is [`docs/report/report.pdf`](docs/report/report.pdf).
+The report is [`docs/report/report.pdf`](docs/report/report.pdf) and the slides
+are [`docs/presentation/presentation.pdf`](docs/presentation/presentation.pdf).
 
 **Contents:** [Results](#results) · [Setup](#1-setup) ·
 [Saved results](#2-check-the-saved-results-no-data-needed) ·
@@ -282,6 +283,7 @@ measurements before sharing a notebook.
 sudo apt install texlive-latex-recommended texlive-latex-extra texlive-publishers \
     texlive-fonts-recommended latexmk
 cd docs/report && latexmk -pdf -bibtex report.tex
+cd ../presentation && latexmk -pdf presentation.tex   # slides; also need beamer and pgfplots
 ```
 
 ## 7. Code map
@@ -308,7 +310,7 @@ scripts/
   make_figures.py                figures of the report
 cluster/                         SCITAS job scripts
 analysis/                        exploratory notebooks
-docs/report/                     report (LaTeX and PDF)
+docs/report/, docs/presentation/ report and slides (LaTeX and PDF)
 docs/report_notes.md             working notes with every experiment
 data/runs/                       trained checkpoints and their results
 data/datasets/, data/sonic/      datasets and raw acoustics (not in Git)

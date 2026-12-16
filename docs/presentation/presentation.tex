@@ -350,9 +350,9 @@
     \node[font=\footnotesize\bfseries,anchor=west] at (11.0,0.3) {AP};
     \foreach \name/\auc/\ap/\col [count=\k] in {
       Always positive/0.50/0.17/gray,
-      Logistic (10 band levels)/0.58/0.22/BaselineOrange,
-      Logistic (42 features)/0.633/0.309/BaselineOrange,
-      Gradient boosting (42 feat.)/0.645/0.342/BaselineOrange,
+      Loudness only (logistic)/0.554/0.202/BaselineOrange,
+      Logistic (42 features)/0.643/0.321/BaselineOrange,
+      Gradient boosting (42 feat.)/0.653/0.355/BaselineOrange,
       CNN--Transformer (ours)/0.697/0.398/ModelBlue} {
       \pgfmathsetmacro{\y}{-0.2-\k*0.75}
       \node[anchor=east,font=\footnotesize] at (3.4,\y) {\name};
@@ -366,9 +366,9 @@
   \vspace{2mm}
   \begin{itemize}
     \setlength{\itemsep}{3pt}
-    \item 42 hand-crafted features: band levels, spectral peak minus median, directional peak, in the label window and against earlier history
-    \item Boosting reaches \textbf{AP 0.34}; the network adds only \textbf{0.06 AP} (approximate: different rebuild)
-    \item Weather \emph{lowers} boosting AP (0.342 $\to$ 0.311)
+    \item 42 features: band levels, spectral and directional peaks, now and vs.\ earlier
+    \item Same rows: network adds only \textbf{0.04 AP} (test: 0.01 at 2-8, 0.07 at 1-8)
+    \item Weather \emph{lowers} boosting val AP (0.355 $\to$ 0.320)
   \end{itemize}
 \end{frame}
 
@@ -597,7 +597,7 @@
       \textbf{Result}
       \begin{itemize}
         \setlength{\itemsep}{2pt}
-        \item Test AUC \textbf{0.76} (ACRAS1-8), 0.70 (ACRAS2-8); logistic baseline 0.58 (val)
+        \item Test AUC \textbf{0.76} (ACRAS1-8), 0.70 (ACRAS2-8); boosting baseline 0.70 and 0.66
         \item \good{AUC 0.99 within 2\,km} (ACRAS1-8), \bad{0.68 beyond 3\,km}
       \end{itemize}
     \end{column}
@@ -664,7 +664,7 @@
     \item Single seed per run; validation AUC differs by \textbf{0.09} between two halves of the same validation set (14 Jul--18 Aug: 0.784; 19 Aug--24 Sep: 0.698)
     \item Close-range bands rest on few passes: 13 passes / 4 helicopters at ACRAS2-8 (94\% of rows from the top 3)
     \item Best-F1 thresholds are chosen and measured on validation: optimistic
-    \item Gradient-boosting baseline was run on an independent rebuild (692\,122 examples), so the 0.06 AP gap is approximate
+    \item AP gain over boosting on ACRAS2-8 test: $+0.012$, 95\% day-bootstrap interval $-0.020$ to $+0.050$, so not clear
     \item Scores are per second: no per-pass detection or alarms per hour yet
     \item Labels come from ADS-B, so unlisted helicopters count as negatives
   \end{itemize}
