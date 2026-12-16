@@ -7,8 +7,7 @@
 \providecommand{\BIBentrySTDinterwordspacing}{\spaceskip=0pt\relax}
 \providecommand{\BIBentryALTinterwordstretchfactor}{4}
 \providecommand{\BIBentryALTinterwordspacing}{\spaceskip=\fontdimen2\font plus
-\BIBentryALTinterwordstretchfactor\fontdimen3\font minus
-  \fontdimen4\font\relax}
+\BIBentryALTinterwordstretchfactor\fontdimen3\font minus \fontdimen4\font\relax}
 \providecommand{\BIBforeignlanguage}[2]{{%
 \expandafter\ifx\csname l@#1\endcsname\relax
 \typeout{** WARNING: IEEEtran.bst: No hyphenation pattern has been}%
@@ -23,34 +22,22 @@
 
 \bibitem{chritin2016}
 \BIBentryALTinterwordspacing
-V.~Chritin, E.~V. Lancker, P.~Wellig, and B.~Ott, ``High infrasonic goniometry
-  applied to the detection of a helicopter in a high activity environment,'' in
-  \emph{SPIE Security + Defence, Target and Background Signatures}, 2016,
-  manuscript 9997-3; authors' reprint. [Online]. Available:
-  \url{https://arfang.com/assets/home/4-Arfang-S2R-CustomApplicationCase_v0_71.pdf}
+V.~Chritin, E.~V. Lancker, P.~Wellig, and B.~Ott, ``High infrasonic goniometry applied to the detection of a helicopter in a high activity environment,'' in \emph{SPIE Security + Defence, Target and Background Signatures}, 2016, manuscript 9997-3; authors' reprint. [Online]. Available: \url{https://arfang.com/assets/home/4-Arfang-S2R-CustomApplicationCase_v0_71.pdf}
 \BIBentrySTDinterwordspacing
 
 \bibitem{vaswani2017}
 \BIBentryALTinterwordspacing
-A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez,
-  L.~Kaiser, and I.~Polosukhin, ``{Attention Is All You Need},'' in
-  \emph{Advances in Neural Information Processing Systems}, vol.~30, 2017.
-  [Online]. Available: \url{https://arxiv.org/abs/1706.03762}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, L.~Kaiser, and I.~Polosukhin, ``{Attention Is All You Need},'' in \emph{Advances in Neural Information Processing Systems}, vol.~30, 2017. [Online]. Available: \url{https://arxiv.org/abs/1706.03762}
 \BIBentrySTDinterwordspacing
 
 \bibitem{loshchilov2019}
 \BIBentryALTinterwordspacing
-I.~Loshchilov and F.~Hutter, ``Decoupled weight decay regularization,'' in
-  \emph{International Conference on Learning Representations}, 2019. [Online].
-  Available: \url{https://arxiv.org/abs/1711.05101}
+I.~Loshchilov and F.~Hutter, ``Decoupled weight decay regularization,'' in \emph{International Conference on Learning Representations}, 2019. [Online]. Available: \url{https://arxiv.org/abs/1711.05101}
 \BIBentrySTDinterwordspacing
 
 \bibitem{eu1207}
 \BIBentryALTinterwordspacing
-{European Commission}, ``{Commission Implementing Regulation (EU) No 1207/2011
-  on surveillance performance and interoperability, Art.~5 and Annex~II},''
-  2011, since replaced by Regulation (EU) 2023/1770. [Online]. Available:
-  \url{https://www.legislation.gov.uk/eur/2011/1207/article/5}
+{European Commission}, ``{Commission Implementing Regulation (EU) No 1207/2011 on surveillance performance and interoperability, Art.~5 and Annex~II},'' 2011, since replaced by Regulation (EU) 2023/1770. [Online]. Available: \url{https://www.legislation.gov.uk/eur/2011/1207/article/5}
 \BIBentrySTDinterwordspacing
 
 \end{thebibliography}

@@ -440,9 +440,6 @@ needed to understand speech, although the stored dataset also holds
 code repository. Further use of the restricted data should remain under the
 partners' access control.
 
-\bibliographystyle{IEEEtran}
-\bibliography{literature}
-
 \appendices
 \section{Additional Experiments}
 \label{app:ablation}
@@ -467,7 +464,7 @@ Variation & AUC by distance & F1 & Test AUC/AP \\
 6. \textbf{reference} & .992 / .761 / .685 & .528 & .762 / .540 \\
 7. + VLF directions & .993 / .770 / .681 & .530 & .758 / .557 \\
 8. 16 pooled regions & .994 / .747 / .685 & .535 & .762 / .554 \\
-9. training rows 60\,s apart & .993 / .781 / .676 & .520 & .747 / .518 \\
+9. rows 60\,s apart & .993 / .781 / .676 & .520 & .747 / .518 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -527,7 +524,22 @@ This subset is not the full validation set. Kuma required academic QoS and a
 CUDA 12.6 PyTorch build compatible with its driver. Jobs stage data on scratch;
 memory-mapped frame storage avoids loading multi-gigabyte audio into RAM.
 
-\begin{table}[htbp]
+
+
+% Keep the provenance paragraph uninterrupted; its table follows it.
+\noindent\begin{minipage}{\columnwidth}
+\paragraph*{Saved artefacts}
+The repository stores the manifest, split, checkpoint, validation logits and
+test metrics of the selected networks. Each checkpoint has 57\,249 parameters;
+the best epochs are 8 (ACRAS2-8) and 2 (ACRAS1-8). The ACRAS2-8 dataset covers
+446 days; its split assigns 311/67/67 days, and one day is left out by the
+training embargo around the validation boundary. Distance support counts use
+pooled-validation station stretches (gap over 60\,s): 11 close stretches at
+ACRAS2-8 versus 13 aircraft-specific passes. The best-F1 threshold on
+ACRAS2-8 gives 19\,411 false-positive seconds.
+\end{minipage}
+
+\begin{table}[H]
 \centering
 \caption{Validation, one seed: standalone metrics from saved predictions,
 pooled station-specific metrics from the pooled run. Different validation days make
@@ -544,16 +556,6 @@ ACRAS & Training & AUC & AP & Best F1 \\
 \bottomrule
 \end{tabular}
 \end{table}
-
-\paragraph*{Saved artefacts}
-The repository stores the manifest, split, checkpoint, validation logits and
-test metrics of the selected networks. Each checkpoint has 57\,249 parameters;
-the best epochs are 8 (ACRAS2-8) and 2 (ACRAS1-8). The ACRAS2-8 dataset covers
-446 days; its split assigns 311/67/67 days, and one day is left out by the
-training embargo around the validation boundary. Distance support counts use
-pooled-validation station stretches (gap over 60\,s): 11 close stretches at
-ACRAS2-8 versus 13 aircraft-specific passes. The best-F1 threshold on
-ACRAS2-8 gives 19\,411 false-positive seconds.
 
 \paragraph*{Construction details}
 The tables and diagrams below give build parameters, splits, window alignment,
@@ -655,6 +657,8 @@ $z\odot(1+g(\text{weather}))$ $\;\downarrow$ linear $\;\downarrow$ logit}}
 \label{fig:model}
 \end{figure}
 
+% Keep the heading and the complete AI disclosure in one column/page.
+\noindent\begin{minipage}{\columnwidth}
 \section{Use of AI Tools}
 We used Claude Code (Anthropic) for coding support, debugging, tests,
 training and evaluation options, analyses, explanations, and drafting and
@@ -662,5 +666,9 @@ revising parts of the report. OpenAI Codex assisted with report and notebook
 revision, references and figure styling. The authors designed the task and
 the experiments, ran the training jobs, and take responsibility for all code,
 numbers and text.
+\end{minipage}
+
+\bibliographystyle{IEEEtran}
+\bibliography{literature}
 
 \end{document}
