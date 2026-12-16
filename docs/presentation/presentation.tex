@@ -1,0 +1,673 @@
+% Final presentation, CS-433 ML4Science, ACRAS helicopter detection.
+% Compile: cd docs/presentation && latexmk -pdf presentation.tex
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,decorations.pathreplacing,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+
+% Same palette as the report.
+\definecolor{ModelBlue}{HTML}{2457A6}
+\definecolor{BaselineOrange}{HTML}{E58A35}
+\definecolor{CloseGreen}{HTML}{19866B}
+\definecolor{DifficultRed}{HTML}{C34E55}
+\definecolor{Ink}{HTML}{222B38}
+\definecolor{Mist}{HTML}{F2F5F9}
+
+\usetheme{default}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=Ink}
+\setbeamercolor{structure}{fg=ModelBlue}
+\setbeamercolor{frametitle}{fg=Ink}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamertemplate{frametitle}{%
+  \vskip4mm\hskip-1mm\insertframetitle\par
+  \vskip1mm\hrule height 1.2pt\relax}
+\setbeamertemplate{footline}{%
+  \hfill{\scriptsize\color{gray}\insertframenumber\,/\,\inserttotalframenumber}\hspace{4mm}\vskip3mm}
+\setbeamertemplate{itemize item}{\color{ModelBlue}\tiny$\blacksquare$}
+\setbeamertemplate{itemize subitem}{\color{ModelBlue}\tiny$\blacktriangleright$}
+\setbeamerfont{itemize/enumerate subbody}{size=\small}
+
+\newcommand{\act}[2]{\vfill{\centering{\color{gray}\small #1}\\[1mm]{\Huge\bfseries #2}\par}\vfill}
+\newcommand{\xAP}[1]{(#1-0.34)*40}
+\newcommand{\good}[1]{{\color{CloseGreen}\bfseries #1}}
+\newcommand{\bad}[1]{{\color{DifficultRed}\bfseries #1}}
+\newcommand{\km}{\,\mathrm{km}}
+
+\tikzset{
+  box/.style={draw=#1, fill=#1!10, rounded corners=2pt, align=center,
+              minimum height=7mm, inner sep=3pt, font=\footnotesize, line width=.8pt},
+  box/.default=ModelBlue,
+  arr/.style={-{Stealth[length=2.4mm]}, line width=.9pt, color=Ink!70},
+  lab/.style={font=\scriptsize, color=Ink!80},
+}
+
+\title{Detecting helicopters near Geneva\\ from ground-station acoustics}
+\author{Ilias Sokolis \and Youssef Ben Salem \and Youssef Masmoudi}
+\institute{CS-433 Machine Learning (ML4Science) -- EPFL\\
+  with IAV and armasuisse Science and Technology\\[1mm] \textit{Team helicopters}}
+\date{December 2026}
+
+\begin{document}
+
+% ------------------------------------------------------------------ 1
+\begin{frame}[plain]
+  \vfill
+  \begin{center}
+    {\Huge\bfseries\color{ModelBlue} Detecting helicopters near Geneva}\\[2mm]
+    {\Large from ground-station acoustics}\\[8mm]
+    {\large Ilias Sokolis \quad Youssef Ben Salem \quad Youssef Masmoudi}\\[3mm]
+    {\small CS-433 Machine Learning (ML4Science), EPFL\\
+     with IAV and armasuisse Science and Technology}\\[3mm]
+    \textit{Team helicopters}
+  \end{center}
+  \vfill
+\end{frame}
+
+% ------------------------------------------------------------------ 2
+\begin{frame}{The task: is a helicopter within 5 km right now?}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{4pt}
+        \item ACRAS: a network of microphone stations around Geneva airport,
+              \textbf{1 Hz processed acoustics} (spectra, directions of arrival)
+        \item \textbf{Binary detection, every second:} is a tracked helicopter
+              within 5\,km (slant range) early enough for its sound to be arriving?
+        \item The model sees the last \textbf{60\,s} of frames + current weather
+        \item \textbf{No labelled dataset existed}: labels come from ADS-B flight tracks
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{tikzpicture}
+        \node[box=BaselineOrange, text width=6.0cm, minimum height=1.5cm, align=left, anchor=north west] at (0,0)
+          {\large\textbf{190 airliner passes / day}\\[-1pt] within 5\,km of ACRAS2-8};
+        \node[box=CloseGreen, text width=6.0cm, minimum height=1.5cm, align=left, anchor=north west] at (0,-1.9)
+          {\large\textbf{$<$ 2 helicopter passes / day}\\[-1pt] 639 passes in a year, 61 aircraft};
+        \node[box=DifficultRed, text width=6.0cm, minimum height=1.5cm, align=left, anchor=north west] at (0,-3.8)
+          {\large\textbf{Wind, road and rail noise}\\[-1pt] 32\% of background louder than a median helicopter};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \vspace{2mm}
+  \centering\small\color{Ink!80}
+  Two stations: \textbf{ACRAS2-8} (687\,543 examples) and \textbf{ACRAS1-8} (1\,030\,646),
+  Aug 2025 -- Dec 2026, about 16\% positive.
+\end{frame}
+
+% ------------------------------------------------------------------ act 1
+\begin{frame}[plain]
+  \act{Act 1}{Building the dataset and the model}
+  \centering\large Part A: dataset construction and methodology\quad$\cdot$\quad Part B: architecture
+  \vfill
+\end{frame}
+
+% ------------------------------------------------------------------ 3
+\begin{frame}{Part A. Collecting the data: resumable, nothing downloaded twice}
+  \centering
+  \begin{tikzpicture}[node distance=7mm]
+    \node[box=gray, minimum width=2.6cm, minimum height=1.7cm] (api) at (0,0)
+      {\textbf{ACRAS API}\\[1pt]\scriptsize acoustics 1\,Hz\\ \scriptsize ADS-B positions\\ \scriptsize weather / 15 min};
+    \node[box=ModelBlue, minimum width=3.0cm, minimum height=1.7cm] (ext) at (4.0,0)
+      {\textbf{Extractors}\\[1pt]\scriptsize 1\,h flights, 6\,h weather,\\ \scriptsize 10\,min acoustic windows\\ \scriptsize retries, back-off, audit log};
+    \node[box=ModelBlue, minimum width=3.4cm, minimum height=1.7cm] (store) at (8.3,0)
+      {\textbf{PostgreSQL + Parquet}\\[1pt]\scriptsize flights, weather, manifest\\ \scriptsize immutable hourly Parquet\\ \scriptsize files for acoustics};
+    \node[box=CloseGreen, minimum width=2.6cm, minimum height=1.7cm] (load) at (12.4,0)
+      {\textbf{Loaders}\\[1pt]\scriptsize fetch only the\\ \scriptsize \emph{missing} windows\\ \scriptsize return tables};
+    \draw[arr] (api) -- (ext);
+    \draw[arr] (ext) -- (store);
+    \draw[arr] (store) -- (load);
+    \draw[arr,dashed] (load.south) -- ++(0,-0.7) -| node[pos=0.25,above,lab]{asks the manifest first} (store.south);
+  \end{tikzpicture}
+
+  \vspace{4mm}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{3pt}
+        \item Interrupted downloads \textbf{resume}; successful \emph{empty} windows are never re-requested
+        \item Every write is a transaction: the manifest is the single source of truth
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{3pt}
+        \item Six series per frame, 1451 integers: LF / VLF spectrogram, azimuth, elevation
+        \item Raw waveforms are \textbf{not} used (not in the historical store)
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------ 4
+\begin{frame}{Part A. Labelling: sound needs up to 15 s to arrive}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.95]
+        \fill[ModelBlue!8] (0,0) circle (2.0);
+        \draw[ModelBlue, line width=1pt, dashed] (0,0) circle (2.0);
+        \node[font=\scriptsize,ModelBlue,anchor=west] at (2.05,0) {$R=5$\,km};
+        \fill[Ink] (0,0) circle (2.2pt);
+        \node[font=\scriptsize,below=2pt] at (0,0) {station};
+        \draw[CloseGreen,line width=1.4pt,-{Stealth}] (-2.9,1.5) -- (-1.2,1.05) coordinate (heli);
+        \node[CloseGreen,font=\Large] at (heli) {$\blacktriangleright$};
+        \draw[arr,dashed,color=DifficultRed] (heli) -- (-0.15,0.1)
+          node[midway,above=2pt,sloped,font=\scriptsize,color=DifficultRed]{sound};
+        \node[lab,align=center] at (0,-2.7) {$d=\lceil R/c\rceil=\lceil 5000/343\rceil=15$\,s};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.60\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.92]
+        \fill[CloseGreen!15] (5.4,-0.25) rectangle (7.4,0.25);
+        \draw[->,line width=.8pt] (0.2,0) -- (8.6,0) node[right,font=\scriptsize]{time};
+        \foreach \x/\l in {0.8/{$n\!-\!59$}, 5.4/{$n\!-\!15$}, 7.4/{$n$}} {
+          \draw (\x,-0.12) -- (\x,0.12);
+          \node[font=\scriptsize,anchor=north] at (\x,-0.2) {\l};
+        }
+        \node[circle,fill=CloseGreen,inner sep=1.8pt] at (6.2,0) {};
+        \node[font=\scriptsize,CloseGreen,anchor=south] at (6.2,0.25) {helicopter $<$ 5\,km};
+        \draw[decorate,decoration={brace,amplitude=4pt}] (0.8,0.75) -- (7.4,0.75)
+          node[midway,above=4pt,font=\footnotesize] {\textbf{model input}: last $t=60$\,s of frames};
+        \draw[decorate,decoration={brace,mirror,amplitude=4pt}] (5.4,-0.85) -- (7.4,-0.85)
+          node[midway,below=4pt,font=\footnotesize,CloseGreen] {\textbf{label window}, $d=15$\,s};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \vspace{2mm}
+  \begin{itemize}
+    \setlength{\itemsep}{3pt}
+    \item \textbf{Positive} at second $n$: a helicopter (checked ICAO rotorcraft list) was within $R$ at some instant of the label window
+    \item Slant range from lat/lon/altitude, altitude interpolated along each aircraft's track
+    \item A proxy for \emph{possible} audibility, not a guarantee; helicopters missing from ADS-B look like negatives
+  \end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------ 5
+\begin{frame}{Part A. Negatives and leakage-free split}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \textbf{Every positive is kept; $\sim$5 negatives per positive}\\[2mm]
+      \begin{tikzpicture}
+        \def\w{6.2}
+        \fill[BaselineOrange!80] (0,0) rectangle (0.40*\w,0.8);
+        \fill[ModelBlue!75] (0.40*\w,0) rectangle (0.70*\w,0.8);
+        \fill[CloseGreen!75] (0.70*\w,0) rectangle (\w,0.8);
+        \node[white,font=\scriptsize\bfseries] at (0.20*\w,0.4) {40\% near};
+        \node[white,font=\scriptsize\bfseries] at (0.55*\w,0.4) {30\% aircraft};
+        \node[white,font=\scriptsize\bfseries] at (0.85*\w,0.4) {30\% random};
+        \node[lab,anchor=north west,align=left] at (0,-0.1)
+          {near: within 10\,min of a helicopter\\
+           aircraft: another aircraft within range (hard negatives)\\
+           random: ordinary background\\
+           + 360\,s per \emph{quiet day} (no helicopter, no aircraft)};
+      \end{tikzpicture}\\[2mm]
+      {\small A 30\,s guard around each positive is used as neither class.
+      Negatives come in 20\,s runs to limit the history to download.}\\[2mm]
+      {\small \textbf{Ring filter:} negatives with a helicopter at 5--8\,km (4\%) are removed from training only.}
+    \end{column}
+    \begin{column}{0.51\textwidth}
+      \textbf{Chronological split by whole days (ACRAS2-8)}\\[2mm]
+      \begin{tikzpicture}
+        \def\s{0.0105}
+        \fill[ModelBlue!75] (0,0) rectangle (447*\s*1.0,0.8);
+        \fill[BaselineOrange!85] (447*\s+0.1,0) rectangle (447*\s+0.1+143*\s,0.8);
+        \fill[DifficultRed!80] (447*\s+0.2+143*\s,0) rectangle (447*\s+0.2+143*\s+94*\s,0.8);
+        \node[white,font=\scriptsize\bfseries] at (223*\s,0.4) {train};
+        \node[white,font=\scriptsize\bfseries] at (447*\s+0.1+71*\s,0.4) {val};
+        \node[white,font=\scriptsize\bfseries] at (447*\s+0.2+143*\s+47*\s,0.4) {test};
+        \node[lab,anchor=north west,align=left] at (0,-0.1)
+          {447\,k rows \hspace{2mm} 143\,k val \hspace{2mm} 94\,k test\\
+           Aug 2025 -- 20 Jul 2026 \quad 22 Jul -- 26 Sep \quad 27 Sep -- Dec};
+      \end{tikzpicture}\\[3mm]
+      \begin{itemize}
+        \setlength{\itemsep}{3pt}
+        \item Neighbouring rows share \textbf{59 of 60 seconds}: a random row split would leak audio
+        \item Split by \textbf{day}, one-day embargo, means/std from \textbf{train only}
+        \item Positives are $\sim$16\% in every split
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------ 6
+\begin{frame}{Part A. Constant memory: store each second once}
+  \begin{columns}[c]
+    \begin{column}{0.60\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \foreach \i in {0,...,29} \draw[fill=ModelBlue!15,draw=ModelBlue!60] (\i*0.25,0) rectangle +(0.22,0.45);
+        \node[lab,anchor=south west] at (0,1.15) {\texttt{frames.bin}: one record per second, 16-bit integers};
+        \draw[CloseGreen,line width=1.4pt,rounded corners=2pt] (-0.04,-0.06) rectangle (0.25*24+0.26,0.51);
+        \node[CloseGreen,font=\scriptsize\bfseries,anchor=south west] at (0,0.6) {row $n$: frames $n\!-\!59\dots n$};
+        \draw[DifficultRed,line width=1.4pt,dash pattern=on 4pt off 2pt,rounded corners=2pt] (0.21,-0.16) rectangle (0.25*25+0.26,0.61);
+        \node[DifficultRed,font=\scriptsize\bfseries,anchor=north west] at (0.2,-0.22) {row $n{+}1$: shifted by one second, shares 59 of 60};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.37\textwidth}
+      \small
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        ACRAS2-8 inputs & \\
+        \midrule
+        60 copies per row & $\approx$ 120\,GB \\
+        stored once & \good{6.1\,GB} \\
+        \bottomrule
+      \end{tabular}\\[1mm]
+      {\scriptsize \texttt{rows.parquet} keeps position, label, weather, day;\\ inputs are memory-mapped slices.}
+    \end{column}
+  \end{columns}
+
+  \vspace{4mm}
+  {\small\textbf{The builder: one station, one 4\,h block at a time}}\\[1mm]
+  \centering
+  \begin{tikzpicture}
+    \node[box=ModelBlue,minimum width=2.5cm,minimum height=1.2cm] (a) at (0,0) {load flights,\\ label seconds};
+    \node[box=ModelBlue,minimum width=2.5cm,minimum height=1.2cm] (b) at (3.0,0) {sample negatives,\\ join weather\\ \scriptsize (past readings only)};
+    \node[box=ModelBlue,minimum width=2.5cm,minimum height=1.2cm] (c) at (6.0,0) {load audio of the\\ chosen seconds};
+    \node[box=CloseGreen,minimum width=2.9cm,minimum height=1.2cm] (d) at (9.1,0) {append to \texttt{frames.bin}\\ and index rows\\ \scriptsize (flush every 50\,k)};
+    \node[box=DifficultRed,minimum width=2.4cm,minimum height=1.2cm] (e) at (12.2,0) {\textbf{discard}\\ audio buffers};
+    \draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+    \draw[arr,dashed] (e.south) -- ++(0,-0.5) -| node[pos=0.25,below,lab]{next block (only the index tables grow)} (a.south);
+  \end{tikzpicture}
+\end{frame}
+
+% ------------------------------------------------------------------ part B
+\begin{frame}[plain]
+  \act{Act 1, part B}{Architecture}
+\end{frame}
+
+\begin{frame}{Part B. Architecture: a small CNN--Transformer}
+  \centering
+  \vspace{-2mm}\scalebox{0.86}{%
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    % ---- inputs
+    \node[lab,anchor=south west] at (0,3.0) {\textbf{input} $(B,\,60,\,W_s)$, one tensor per series};
+    \node[box=ModelBlue,fill=ModelBlue!30,minimum width=2.7cm,minimum height=5mm,anchor=west] (s1) at (0,2.5)  {VLF spectrogram \scriptsize 200};
+    \node[box=gray,dashed,minimum width=2.7cm,minimum height=5mm,anchor=west] (s2) at (0,1.95) {LF spectrogram \scriptsize 801};
+    \node[box=gray,dashed,minimum width=2.7cm,minimum height=5mm,anchor=west] (s3) at (0,1.4)  {LF azimuth \scriptsize 180};
+    \node[box=gray,dashed,minimum width=2.7cm,minimum height=5mm,anchor=west] (s4) at (0,0.85) {LF elevation \scriptsize 45};
+    \node[lab,anchor=north west,gray] at (0,0.55) {dashed: dropped in the final model};
+    % ---- trunk
+    \node[box=ModelBlue,minimum width=3.7cm,minimum height=2.2cm] (trunk) at (5.45,1.65)
+      {\textbf{1-D conv trunk}\\[-1pt]one per series,\\ shared over the 60\,s\\[1pt]
+       \scriptsize 3 conv, stride 2, GELU\\ \scriptsize 16 $\to$ 32 $\to$ 32 ch\\ \scriptsize avg-pool to 4 regions};
+    \draw[arr] (s1.east) -- ++(0.3,0) |- ($(trunk.west)+(0,0.5)$);
+    \draw[arr] (s4.east) -- ++(0.3,0) |- ($(trunk.west)+(0,-0.5)$);
+    % ---- projection
+    \node[box=ModelBlue,minimum width=3.4cm,minimum height=1.3cm] (proj) at (10.0,1.65)
+      {\textbf{concat $\to$ Linear}\\ one 64-d token per second\\ \scriptsize + learned position};
+    \draw[arr] (trunk) -- node[above,lab]{$4\times32$} (proj);
+    % ---- tokens
+    \foreach \i in {0,...,43} \fill[ModelBlue!28] (0.4+\i*0.19,-0.75) rectangle +(0.15,0.42);
+    \foreach \i in {44,...,59} \fill[CloseGreen] (0.4+\i*0.19,-0.75) rectangle +(0.15,0.42);
+    \node[lab,anchor=south west] at (0.4,-0.33) {60 tokens, one per second (oldest $\to$ newest)};
+    \draw[arr] (proj.south) -- ++(0,-0.3) -| (10.3,-0.3);
+    % ---- transformer
+    \node[box=ModelBlue,minimum width=11.4cm,anchor=north west] (tr) at (0.4,-0.9)
+      {\textbf{Transformer encoder layer} (pre-norm, 4 heads, width 64): each second can look at the other 59};
+    % ---- pooling
+    \draw[decorate,decoration={brace,mirror,amplitude=3pt}] (0.4+44*0.19,-1.75) -- (0.4+60*0.19-0.04,-1.75)
+      node[midway,below=3pt,lab,CloseGreen]{label window: last 16 tokens};
+    \node[box=CloseGreen,minimum width=2.9cm] (pool) at (10.4,-3.2) {\textbf{max over the 16 tokens}\\ $z\in\mathbb{R}^{64}$};
+    \draw[arr] (10.3,-2.5) -- (pool.north);
+    % ---- weather gate
+    \node[box=BaselineOrange,minimum width=3.0cm] (wx) at (6.5,-4.3) {\textbf{weather}: 13 variables\\ + missing flag, 2 linear layers $\to g$};
+    \node[draw=Ink!70,circle,inner sep=1pt,font=\footnotesize] (gate) at (6.5,-3.2) {$\odot$};
+    \node[lab,anchor=south] at (6.5,-2.95) {$z\odot(1+g)$};
+    \draw[arr] (pool) -- (gate);
+    \draw[arr] (wx) -- (gate);
+    % ---- head
+    \node[box=ModelBlue,minimum width=2.1cm] (head) at (3.5,-3.2) {Linear\\ $\to$ logit};
+    \node[box=DifficultRed,minimum width=2.3cm] (out) at (0.9,-3.2) {\textbf{score}\\ sigmoid};
+    \draw[arr] (gate) -- (head);
+    \draw[arr] (head) -- (out);
+    \node[lab,anchor=north west,align=left,text width=3.4cm] at (9.0,-3.95)
+      {\textbf{57\,k parameters} (VLF only);\\ 101\,k with four series.\\ Weighted BCE, AdamW, weight decay 1.0};
+  \end{tikzpicture}}
+\end{frame}
+
+% ------------------------------------------------------------------ act 2
+\begin{frame}[plain]
+  \act{Act 2}{From the baseline to AUC 0.75}
+  \centering\large What we tried, what worked, and what limits the score
+  \vfill
+\end{frame}
+
+% ------------------------------------------------------------------ 8
+\begin{frame}{Baselines: how far does loudness go?}
+  \centering
+  \begin{tikzpicture}
+    \def\sc{9.5}
+    \node[font=\footnotesize\bfseries,anchor=west] at (3.5,0.3) {ROC-AUC (validation, ACRAS2-8)};
+    \node[font=\footnotesize\bfseries,anchor=west] at (11.0,0.3) {AP};
+    \foreach \name/\auc/\ap/\col [count=\k] in {
+      Always positive/0.50/0.17/gray,
+      Logistic (10 band levels)/0.58/0.22/BaselineOrange,
+      Logistic (42 features)/0.633/0.309/BaselineOrange,
+      Gradient boosting (42 feat.)/0.645/0.342/BaselineOrange,
+      CNN--Transformer (ours)/0.697/0.398/ModelBlue} {
+      \pgfmathsetmacro{\y}{-0.2-\k*0.75}
+      \node[anchor=east,font=\footnotesize] at (3.4,\y) {\name};
+      \fill[\col!80] (3.5,\y-0.28) rectangle ({3.5+(\auc-0.4)*\sc/0.6*0.62},\y+0.28);
+      \node[anchor=west,font=\footnotesize\bfseries] at ({3.5+(\auc-0.4)*\sc/0.6*0.62+0.1},\y) {\auc};
+      \fill[\col!80] (11.0,\y-0.28) rectangle ({11.0+\ap*4.0},\y+0.28);
+      \node[anchor=west,font=\footnotesize\bfseries] at ({11.0+\ap*4.0+0.1},\y) {\ap};
+    }
+  \end{tikzpicture}
+
+  \vspace{2mm}
+  \begin{itemize}
+    \setlength{\itemsep}{3pt}
+    \item 42 hand-crafted features: band levels, spectral peak minus median, directional peak, in the label window and against earlier history
+    \item Boosting reaches \textbf{AP 0.34}; the network adds only \textbf{0.06 AP} (approximate: different rebuild)
+    \item Weather \emph{lowers} boosting AP (0.342 $\to$ 0.311)
+  \end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------ 9
+\begin{frame}{First network: overfitting, then weight decay}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \textbf{Run 1} (1.2\,M parameters, AdamW decay 0.01)
+      \begin{center}
+        \begin{tikzpicture}
+          \node[box=BaselineOrange,minimum width=3.0cm] (a) at (0,0) {train loss\\ \Large 0.78 $\to$ \textbf{0.09}};
+          \node[box=DifficultRed,minimum width=3.0cm] (b) at (3.4,0) {val loss\\ \Large 2.1 $\to$ \textbf{11.4}};
+          \node[lab] at (1.7,-1.0) {best val AP at \textbf{epoch 1}, then worse};
+        \end{tikzpicture}
+      \end{center}
+      The model memorises seconds: every pass gives hundreds of near-identical rows.
+      \vspace{2mm}
+
+      \textbf{Did not fix it:} no weather $\cdot$ a model 12$\times$ smaller (101\,k) $\cdot$ dropping 5--8\,km negatives
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \textbf{What fixed it: weight decay 1.0}\\[1mm]
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        Decay & Val AP & Behaviour \\
+        \midrule
+        0.01 (small model) & 0.389 (ep.\,1) & overfits at once \\
+        0.3 & 0.394 (ep.\,2) & overfits again by ep.\,5 \\
+        \good{1.0} & \good{0.404} (ep.\,2) & stable, no collapse \\
+        \bottomrule
+      \end{tabular}
+      \vspace{3mm}
+      \begin{itemize}
+        \setlength{\itemsep}{3pt}
+        \item AdamW shrinks each weight by $\text{lr}\times\text{decay}$ per step: weights stay small unless the gradient keeps asking for them
+        \item From here on: \texttt{--weight-decay 1.0}
+        \item \bad{But overfitting was only the first problem}: the score stopped moving afterwards
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------ 10
+\begin{frame}{Then everything we changed landed in the same band}
+  \centering
+  \begin{tikzpicture}
+    \fill[Mist] ({\xAP{0.37}},-4.95) rectangle ({\xAP{0.41}},0.2);
+    \draw[->] (0,-5.05) -- (3.4,-5.05);
+    \foreach \v in {0.34,0.36,0.38,0.40,0.42} {
+      \draw ({\xAP{\v}},-5.05) -- ++(0,-0.08) node[below,font=\scriptsize]{\v};
+    }
+    \node[font=\scriptsize,anchor=north] at (1.6,-5.45) {best validation AP (ACRAS2-8, one seed each)};
+    \foreach \name/\ap/\col [count=\k] in {
+      Large model + weather/0.384/BaselineOrange,
+      Large model without weather/0.378/BaselineOrange,
+      Small model (101\,k)/0.389/BaselineOrange,
+      Small without 5--8\,km negatives/0.369/BaselineOrange,
+      + weight decay 1.0/0.404/ModelBlue,
+      Max pooling and batch 256/0.394/ModelBlue,
+      VLF spectrogram only (57\,k)/0.398/CloseGreen,
+      VLF only with half the negatives/0.401/CloseGreen} {
+      \pgfmathsetmacro{\y}{0.2-\k*0.6}
+      \node[anchor=east,font=\scriptsize] at (-0.15,\y) {\name};
+      \draw[gray!50] (0,\y) -- ({\xAP{\ap}},\y);
+      \fill[\col] ({\xAP{\ap}},\y) circle (3.2pt);
+      \node[anchor=west,font=\scriptsize] at ({\xAP{\ap}+0.15},\y) {\ap};
+    }
+    \node[lab,anchor=west,align=left,text width=6.2cm] at (4.3,-1.6) {%
+      \textbf{Model size, weather, label cleaning, regularisation, pooling, history length, number of negatives:}
+      all within \textbf{0.37--0.41 AP}.\\[2mm]
+      Epoch-to-epoch swings are already up to 0.04, and the validation AUC moves by 0.09 between two
+      halves of the \emph{same} validation set.\\[2mm]
+      \textbf{Differences of 0.01 are not results.}};
+    \node[lab,anchor=west,align=left,text width=6.2cm,color=Ink] at (4.3,-4.6) {%
+      Also no clear gain: VLF direction of arrival, 16 instead of 4 frequency regions, windy-negative weighting, smoothing scores over 15\,s (AUC 0.683 $\to$ 0.688).};
+  \end{tikzpicture}
+\end{frame}
+
+% ------------------------------------------------------------------ 11
+\begin{frame}{The very-low-frequency band carries the signal}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      \small
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        ACRAS2-8 inputs (+ weather) & Params & Val AP \\
+        \midrule
+        All four series, 60 s (3 seeds) & 101\,k & 0.406 \\
+        \good{VLF spectrogram only, 60 s} & \good{57\,k} & \good{0.398} \\
+        LF spectrogram only, 60 s & -- & 0.292$^\ast$ \\
+        \bottomrule
+      \end{tabular}\\[1mm]
+      {\scriptsize $^\ast$ run stopped early at epoch 17.}
+
+      \vspace{4mm}
+      \begin{itemize}
+        \setlength{\itemsep}{4pt}
+        \item \textbf{0--40\,Hz alone} gives about the same score as everything, probably because rotor blade-passage energy lies in this band
+        \item Adding LF spectrum, azimuth and elevation brings \textbf{no return} but nearly doubles the parameters: more room to overfit
+        \item The 40--800\,Hz band alone is clearly worse
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \begin{tikzpicture}
+        \node[box=CloseGreen,minimum width=5.5cm,minimum height=1.35cm,align=left] at (0,0)
+          {\textbf{VLF alone}\\ val AUC by distance\\ 0--2\,km \textbf{0.910}\quad 2--3\,km 0.675\quad 3--5\,km 0.697};
+        \node[box=ModelBlue,minimum width=5.5cm,minimum height=1.35cm,align=left] at (0,-1.7)
+          {\textbf{Test, VLF-only model}\\ ACRAS2-8: AUC 0.701, AP 0.368\\ ACRAS1-8: AUC \textbf{0.762}, AP 0.540};
+        \node[lab,align=left,text width=5.5cm,anchor=north west] at (-2.75,-2.7)
+          {Same profile as the four-input model: the close-range jump suggests the network responds to the helicopter itself.};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------ 12
+\begin{frame}{More data does not mean more AUC}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \centering
+      \textbf{1. More days of the same station}\\[1mm]
+      \begin{tikzpicture}
+        \begin{axis}[width=7.2cm,height=5.3cm,xmin=15,xmax=110,ymin=0.30,ymax=0.43,
+            xtick={25,50,100},xticklabels={25\%,50\%,100\%},ytick={0.3,0.35,0.4},
+            tick label style={font=\scriptsize},label style={font=\scriptsize},
+            xlabel={training days used (ACRAS2-8)},ylabel={validation AP},
+            ymajorgrids,grid style={gray!25}]
+          \addplot[only marks,mark=*,mark size=1.6pt,ModelBlue!50] coordinates
+            {(25,0.337)(25,0.330)(25,0.340)(50,0.405)(50,0.394)(50,0.407)(100,0.404)(100,0.408)(100,0.405)};
+          \addplot[thick,ModelBlue,mark=*,mark size=2.4pt] coordinates {(25,0.336)(50,0.402)(100,0.406)};
+          \node[font=\scriptsize,ModelBlue,anchor=north west] at (axis cs:55,0.395) {+0.004 for 2$\times$ the days};
+        \end{axis}
+      \end{tikzpicture}
+      {\scriptsize dots: three seeds, line: mean}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \textbf{2. A second station} (26 more helicopters)\\[1mm]
+      {\small
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        Val AP & Alone & Pooled \\
+        \midrule
+        ACRAS2-8 & 0.398 & 0.395 \\
+        ACRAS1-8 & 0.566 & 0.557 \\
+        \bottomrule
+      \end{tabular}}\\[3mm]
+      \textbf{3. Fewer, less redundant rows} (train rows 60\,s apart)\\[1mm]
+      {\small
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        ACRAS1-8 & All rows & 4.3\% of rows \\
+        \midrule
+        Val AP & 0.566 & 0.564 \\
+        Test AUC & 0.762 & 0.747 \\
+        \bottomrule
+      \end{tabular}}
+    \end{column}
+  \end{columns}
+  \vspace{3mm}
+  \begin{center}
+    \begin{tikzpicture}
+      \node[box=DifficultRed,minimum width=12.5cm,minimum height=1.0cm,font=\small]
+        {Doubling the days, adding another station, or changing the amount of redundancy: \textbf{AUC does not move}.\\
+         The limit is not the quantity of data of this kind.};
+    \end{tikzpicture}
+  \end{center}
+\end{frame}
+
+% ------------------------------------------------------------------ 13
+\begin{frame}{The limit is the noise: AUC 0.99 close, 0.68 far}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \begin{axis}[width=7.4cm,height=5.8cm,
+            xmin=0.6,xmax=3.4,ymin=0.5,ymax=1.02,
+            xtick={1,2,3},xticklabels={0--2\,km,2--3\,km,3--5\,km},
+            ytick={0.5,0.6,0.7,0.8,0.9,1.0},
+            tick label style={font=\scriptsize},label style={font=\scriptsize},
+            ylabel={validation AUC},xlabel={closest distance of the helicopter},
+            ymajorgrids,grid style={gray!25},legend pos=south west,
+            legend style={font=\scriptsize,draw=none,fill=none}]
+          \addplot[gray,dashed,forget plot] coordinates {(0.6,0.5)(3.4,0.5)};
+          \addplot[thick,ModelBlue,mark=*,mark size=2.4pt] coordinates {(1,0.992)(2,0.761)(3,0.685)};
+          \addlegendentry{ACRAS1-8 (69 passes, 15 heli.)}
+          \addplot[thick,BaselineOrange,mark=square*,mark size=2.4pt] coordinates {(1,0.910)(2,0.675)(3,0.697)};
+          \addlegendentry{ACRAS2-8 (13 passes, 4 heli.)}
+        \end{axis}
+      \end{tikzpicture}
+      {\scriptsize chance level: dashed line}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \small
+      \textbf{Where the helicopter is quiet, the background decides (ACRAS2-8)}\\[1mm]
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        AUC within group & Calm / quiet & Loud / windy \\
+        \midrule
+        VLF level fifths & 0.782 & 0.626 \\
+        Wind thirds & 0.742 & 0.641 \\
+        \bottomrule
+      \end{tabular}\\[2mm]
+      \begin{itemize}
+        \setlength{\itemsep}{3pt}
+        \item Beyond 3\,km a helicopter is only $+7\,$dB above a background with a spread of $\pm9\,$dB (a single band already reaches AUC 0.65)
+        \item 32\% of random background is louder than the median helicopter
+        \item At the chosen threshold, 65\% of alarms are false
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------ 14
+\begin{frame}{Take-aways}
+  \small
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \textbf{What we built}
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item A labelled helicopter dataset: resumable collection, ADS-B labels, 1.7\,M examples at two stations
+        \item \textbf{Constant-memory} builder: 6\,GB instead of $\approx$120\,GB
+        \item A 57\,k-parameter CNN--Transformer on the VLF spectrum + weather
+      \end{itemize}
+      \vspace{1mm}
+      \textbf{Result}
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item Test AUC \textbf{0.76} (ACRAS1-8), 0.70 (ACRAS2-8); logistic baseline 0.58 (val)
+        \item \good{AUC 0.99 within 2\,km} (ACRAS1-8), \bad{0.68 beyond 3\,km}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \textbf{What we learned}
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item \textbf{VLF is the signal}: other inputs add parameters, not score
+        \item \textbf{More data of this kind does not help}: more days, a second station, thinning
+        \item The limit is \textbf{signal-to-noise at long range}
+      \end{itemize}
+      \vspace{1mm}
+      \textbf{Limits and next steps}
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item One seed per run, few independent close passes
+        \item Per-pass detection and false alarms per hour need continuous audio
+        \item Better signal quality, not more of the same
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[plain]
+  \vfill
+  \centering
+  {\Huge\bfseries\color{ModelBlue} Thank you}\\[4mm]
+  {\Large Questions?}
+  \vfill
+\end{frame}
+
+% ------------------------------------------------------------------ backup
+\appendix
+\begin{frame}{Backup. Why we do not predict the helicopter type}
+  \small
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{tabular}{@{}lrrr@{}}
+        \toprule
+        Type & Positive rows & Aircraft & Passes \\
+        \midrule
+        EC45 & 49\% & 21 & 892 \\
+        AS50 & 18\% & 27 & 315 \\
+        B429 & 11\% & 7 & 197 \\
+        A109 & 6\% & 4 & 86 \\
+        others (12 types) & 16\% & -- & $<$ 60 each \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{itemize}
+        \item 16 types, 94 aircraft
+        \item One type holds half of the positives, three hold 78\%
+        \item A type classifier would learn \emph{individual aircraft}, not types
+        \item The binary detector is the only use these counts allow
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Backup. Honest limits of the numbers}
+  \begin{itemize}
+    \setlength{\itemsep}{4pt}
+    \item Single seed per run; validation AUC differs by \textbf{0.09} between two halves of the same validation set (14 Jul--18 Aug: 0.784; 19 Aug--24 Sep: 0.698)
+    \item Close-range bands rest on few passes: 13 passes / 4 helicopters at ACRAS2-8 (94\% of rows from the top 3)
+    \item Best-F1 thresholds are chosen and measured on validation: optimistic
+    \item Gradient-boosting baseline was run on an independent rebuild (692\,122 examples), so the 0.06 AP gap is approximate
+    \item Scores are per second: no per-pass detection or alarms per hour yet
+    \item Labels come from ADS-B, so unlisted helicopters count as negatives
+  \end{itemize}
+\end{frame}
+
+\end{document}
